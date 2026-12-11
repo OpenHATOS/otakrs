@@ -1,0 +1,186 @@
+asyncapi: 3.0.0
+info:
+  title: TAK Streaming Channels
+  version: 0.1.0
+  description: |
+    The message-oriented TAK interfaces that otakrs implements. The framing and negotiation rules
+    are normative on the wiki Standards pages (Framing, Stream-Negotiation, TAK-Protocol-v1).
+
+    | Channel | Transport | Framing |
+    |---|---|---|
+    | `takproto` | WebSocket (`wss://host:8443/takproto/1`) | One **v1 stream frame per binary WS message**: `0xBF`, a varint length, then the TakMessage. Verified against TAK Server 5.9 (`TakProtoWebSocketHandler`) and WebTAK 4.10. |
+    | `cotStream` | TLS on 8089 (mTLS) or TCP on 8087 | Starts on v0 (concatenated XML). Moves to v1 frames after the `t-x-takp` handshake. |
+    | `meshSa` / `meshChat` | UDP multicast | `0xBF <ver> 0xBF` header + payload, or bare XML. |
+  license: { name: MIT, identifier: MIT }
+  externalDocs:
+    url: https://github.com/OpenHATOS/otakrs/wiki/Standards
+
+servers:
+  web:
+    host: '{host}:8443'
+    protocol: wss
+    description: |
+      Authenticated by the `access_token` cookie or an `Authorization: Bearer` JWT from
+      `POST /oauth/token` (see `otak-api.yaml`). The TAK Server security config marks `/takproto/**`
+      as anonymous at the filter level. The handler then binds the session to the authenticated
+      user's groups.
+    variables: { host: { default: otak.example } }
+    security:
+      - $ref: '#/components/securitySchemes/bearer'
+  streamTls:
+    host: '{host}:8089'
+    protocol: tls
+    description: CoT stream with a mutual-TLS client certificate.
+    variables: { host: { default: otak.example } }
+    security:
+      - $ref: '#/components/securitySchemes/clientCert'
+  streamTcp:
+    host: '{host}:8087'
+    protocol: tcp
+    description: Unauthenticated CoT stream, for development only. Disabled by default.
+    variables: { host: { default: otak.example } }
+  meshSa:
+    host: 239.2.3.1:6969
+    protocol: udp
+    description: Multicast SA (position) channel.
+  meshChat:
+    host: 224.10.10.1:17012
+    protocol: udp
+    description: Multicast GeoChat channel.
+
+channels:
+  takproto:
+    address: /takproto/1
+    servers: [ { $ref: '#/servers/web' } ]
+    description: Bidirectional CoT for browser clients (WebTAK, otak-wasm). The server delivers only events the user's groups may see.
+    messages:
+      takFrame: { $ref: '#/components/messages/TakV1Frame' }
+  cotStream:
+    address: null
+    servers:
+      - $ref: '#/servers/streamTls'
+      - $ref: '#/servers/streamTcp'
+    description: The persistent EUD connection. It starts on protocol v0. After `t-x-takp-r status=true`, both sides switch to v1.
+    messages:
+      cotXml: { $ref: '#/components/messages/CotXml' }
+      takFrame: { $ref: '#/components/messages/TakV1Frame' }
+      versionOffer: { $ref: '#/components/messages/TakpV' }
+      versionRequest: { $ref: '#/components/messages/TakpQ' }
+      versionResponse: { $ref: '#/components/messages/TakpR' }
+      ping: { $ref: '#/components/messages/Ping' }
+      pong: { $ref: '#/components/messages/Pong' }
+  meshSa:
+    address: null
+    servers: [ { $ref: '#/servers/meshSa' } ]
+    messages:
+      meshDatagram: { $ref: '#/components/messages/MeshDatagram' }
+  meshChat:
+    address: null
+    servers: [ { $ref: '#/servers/meshChat' } ]
+    messages:
+      meshDatagram: { $ref: '#/components/messages/MeshDatagram' }
+
+operations:
+  webReceive:
+    action: receive
+    channel: { $ref: '#/channels/takproto' }
+    summary: The server pushes group-filtered CoT to the browser.
+  webSend:
+    action: send
+    channel: { $ref: '#/channels/takproto' }
+    summary: The browser publishes CoT (self-SA, markers, chat). Its uid must be the session's web UID for SA types.
+  streamOffer:
+    action: send
+    channel: { $ref: '#/channels/cotStream' }
+    summary: The server sends at most one `t-x-takp-v` per connection, after accept.
+    messages: [ { $ref: '#/channels/cotStream/messages/versionOffer' } ]
+  streamNegotiate:
+    action: receive
+    channel: { $ref: '#/channels/cotStream' }
+    summary: The client asks for v1 with `t-x-takp-q`. The server replies `t-x-takp-r` in v0 and then switches to v1.
+    messages: [ { $ref: '#/channels/cotStream/messages/versionRequest' } ]
+    reply:
+      channel: { $ref: '#/channels/cotStream' }
+      messages: [ { $ref: '#/channels/cotStream/messages/versionResponse' } ]
+  streamPing:
+    action: receive
+    channel: { $ref: '#/channels/cotStream' }
+    summary: Keepalive. The client sends `t-x-c-t` every 15–30 s, and the server answers `t-x-c-t-r`. The server never relays pings.
+    messages: [ { $ref: '#/channels/cotStream/messages/ping' } ]
+    reply:
+      channel: { $ref: '#/channels/cotStream' }
+      messages: [ { $ref: '#/channels/cotStream/messages/pong' } ]
+  streamRelay:
+    action: send
+    channel: { $ref: '#/channels/cotStream' }
+    summary: The server relays CoT from other users in the subscriber's groups.
+    messages:
+      - $ref: '#/channels/cotStream/messages/cotXml'
+      - $ref: '#/channels/cotStream/messages/takFrame'
+  meshSaPublish:
+    action: send
+    channel: { $ref: '#/channels/meshSa' }
+  meshChatPublish:
+    action: send
+    channel: { $ref: '#/channels/meshChat' }
+
+components:
+  securitySchemes:
+    bearer: { type: httpBearerToken, bearerFormat: JWT }
+    clientCert: { type: X509, description: Client certificate issued by the server CA through enrollment. }
+  messages:
+    TakV1Frame:
+      name: TakV1Frame
+      title: TAK Protocol v1 stream frame
+      contentType: application/octet-stream
+      payload:
+        type: string
+        format: binary
+        description: |
+          `0xBF` + an unsigned varint length (at most 10 bytes, value at most 8 MiB) + a serialized
+          `atakmap.commoncommo.protobuf.v1.TakMessage`. In other words, a protobuf "delimited" message
+          with a 0xBF prefix. The schema is on the wiki page Standard-TAK-Protocol-v1.
+    MeshDatagram:
+      name: MeshDatagram
+      contentType: application/octet-stream
+      payload:
+        type: string
+        format: binary
+        description: '`BF 01 BF` + TakMessage, `BF 00 BF` + CoT XML, or bare CoT XML.'
+    CotXml:
+      name: CotXml
+      contentType: application/xml
+      payload:
+        type: string
+        description: One `<event>` document. On stream v0 there is no delimiter between events.
+    TakpV:
+      name: TakpV
+      title: t-x-takp-v (server protocol support)
+      contentType: application/xml
+      payload: { type: string }
+      examples:
+        - payload: '<event version="2.0" uid="otak-server" type="t-x-takp-v" how="m-g" time="2026-12-11T17:00:00.000Z" start="2026-12-11T17:00:00.000Z" stale="2026-12-11T17:01:00.000Z"><point lat="0" lon="0" hae="0" ce="999999" le="999999"/><detail><TakControl><TakProtocolSupport version="1"/></TakControl></detail></event>'
+    TakpQ:
+      name: TakpQ
+      title: t-x-takp-q (client request)
+      contentType: application/xml
+      payload: { type: string }
+      examples:
+        - payload: '<detail><TakControl><TakRequest version="1"/></TakControl></detail>'
+    TakpR:
+      name: TakpR
+      title: t-x-takp-r (server response)
+      contentType: application/xml
+      payload: { type: string }
+      examples:
+        - payload: '<detail><TakControl><TakResponse status="true"/></TakControl></detail>'
+    Ping:
+      name: Ping
+      title: t-x-c-t
+      contentType: application/xml
+      payload: { type: string, description: 'uid="<client-uid>-ping", how="h-g-i-g-o"' }
+    Pong:
+      name: Pong
+      title: t-x-c-t-r
+      contentType: application/xml
+      payload: { type: string }

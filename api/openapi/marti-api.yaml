@@ -1,0 +1,586 @@
+openapi: 3.1.0
+info:
+  title: Marti API (TAK Server compatible subset)
+  version: 0.1.0
+  summary: The TAK Server REST surface that otak-server implements so that ATAK, iTAK, WinTAK, WebTAK and otakrs clients work unchanged.
+  description: |
+    This spec describes the parts of the TAK Server **Marti** REST API that otakrs implements as a server
+    (`otak-server`) and uses as a client (`otak-marti`).
+
+    **Sources.** Paths, parameters, defaults and response models come from the TAK Server
+    5.9-RELEASE-24 classes: the Spring `@RequestMapping` annotations and the DTO fields. Each operation
+    gives its origin in `x-tak-source` (`class#method`). The JSON property names follow the Java field
+    names, because Jackson serializes the getters by default. A shape marked `x-otak-verified: false`
+    is derived from the classes and has not yet been confirmed against a captured response. Capture
+    real responses into `testdata/marti/` and then flip the flag.
+
+    **Base path.** Every path below lives under `/Marti`. REST controllers (subclasses of
+    `BaseRestController`) live under `/Marti/api`. Data-sync servlets live under `/Marti/sync`.
+
+    **Authentication.**
+    * Port **8443** requires mutual TLS. The client certificate identifies the user, and the
+      certificate's CN or a group mapping assigns groups.
+    * Port **8446** has no client certificate. It uses HTTP Basic (file, LDAP or AD backends) and an
+      OAuth2 bearer token. Only the endpoints marked `ROLE_NO_CLIENT_CERT` (enrollment and profiles)
+      are reachable this way.
+    * Web clients get a JWT from `POST /oauth/token` and send it as `Authorization: Bearer`, or as the
+      `access_token` cookie that the token endpoint sets.
+
+    **Envelope.** Most JSON endpoints wrap their payload in `ApiResponse`.
+
+    **Milestones.** `x-otak-milestone` gives the otakrs milestone that implements each operation
+    (see the Roadmap on the wiki).
+  license:
+    name: MIT
+    identifier: MIT
+  contact:
+    name: otakrs
+    url: https://github.com/OpenHATOS/otakrs/wiki
+externalDocs:
+  description: otakrs wiki — Standards and Web Services
+  url: https://github.com/OpenHATOS/otakrs/wiki/Web-Services
+servers:
+  - url: https://{host}:8443/Marti
+    description: Mutual-TLS API connector (client certificate required)
+    variables:
+      host: { default: takserver.example }
+  - url: https://{host}:8446/Marti
+    description: Certificate-enrollment connector (no client certificate; Basic or Bearer auth)
+    variables:
+      host: { default: takserver.example }
+tags:
+  - name: Version
+    description: Server identification. Clients call these first, so otak-server must answer them exactly.
+  - name: Enrollment
+    description: Certificate enrollment used by ATAK, iTAK and WinTAK ("Enroll for client certificate").
+  - name: Profiles
+    description: Device profiles (data packages) that the server pushes at enrollment and connection time.
+  - name: Contacts
+    description: Connected and recently seen clients.
+  - name: Groups
+    description: Group membership and the groups the caller has selected as active.
+  - name: Data Packages
+    description: The data-sync servlets under `/Marti/sync` that move data packages (mission packages).
+  - name: OAuth
+    description: Token issue for web clients such as WebTAK and otak-wasm. Served from the server root, not from `/Marti`.
+security:
+  - mutualTLS: []
+  - bearerAuth: []
+  - accessTokenCookie: []
+
+paths:
+  /api/version:
+    get:
+      tags: [Version]
+      operationId: getVersion
+      summary: Plain-text server version string
+      x-tak-source: com.bbn.marti.util.VersionApi#getVersion
+      x-otak-milestone: M3
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The version banner.
+          content:
+            text/plain:
+              schema: { type: string }
+              example: TAK Server 5.9-RELEASE-24
+  /api/version/config:
+    get:
+      tags: [Version]
+      operationId: getVersionConfig
+      summary: Server version, API level and hostname
+      description: ATAK uses `data.api` to decide which features it can use, such as Mission API version and file-transfer behaviour.
+      x-tak-source: com.bbn.marti.util.VersionApi#getVersionConfig
+      x-otak-milestone: M3
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Server configuration summary.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/ServerConfig' }
+              example:
+                version: '3'
+                type: ServerConfig
+                data: { version: 5.9-RELEASE-24, api: '3', hostname: takserver.example }
+                nodeId: 6ff99444fa124679a3943ee90308a44c
+  /api/version/info:
+    get:
+      tags: [Version]
+      operationId: getVersionInfo
+      summary: Extended version information
+      x-tak-source: com.bbn.marti.util.VersionApi#getVersionInfo
+      x-otak-milestone: M3
+      x-otak-verified: false
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Version details wrapped in ApiResponse.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiResponse' }
+
+  /api/tls/config:
+    get:
+      tags: [Enrollment]
+      operationId: getCertificateConfig
+      summary: Certificate subject template and validity
+      description: |
+        Step 1 of enrollment. The client builds its CSR subject as `CN=<username>` plus the returned
+        `nameEntries`, in their listed order. Reachable on 8446 with Basic auth (`ROLE_NO_CLIENT_CERT`).
+      x-tak-source: com.bbn.tak.tls.CertManagerApi#getConfig
+      x-otak-milestone: M2 (client) / M3 (server)
+      security: [ { basicAuth: [] }, { bearerAuth: [] } ]
+      responses:
+        '200':
+          description: |
+            The certificate configuration as XML, for example:
+            ```xml
+            <certificateConfig validityDays="365">
+              <nameEntries>
+                <nameEntry name="O" value="TAK"/>
+                <nameEntry name="OU" value="TAK"/>
+              </nameEntries>
+            </certificateConfig>
+            ```
+          content:
+            application/xml:
+              schema: { $ref: '#/components/schemas/CertificateConfig' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/tls/signClient/v2:
+    post:
+      tags: [Enrollment]
+      operationId: signClientCertV2
+      summary: Sign a client CSR
+      description: |
+        Step 2 of enrollment. The body is a PKCS#10 CSR: base64 DER, with or without the PEM armour.
+        The server signs it with the CA in `CoreConfig <certificateSigning>`. The resulting
+        certificate's CN must match the authenticated user.
+
+        **Response format follows `Accept`:**
+        * a missing `Accept`, `*/*` or `application/json` gives JSON `{signedCert, ca0, ca1, …}`;
+        * `application/xml` gives `<enrollment><signedCert/><ca/>…</enrollment>`.
+
+        Every value is a base64 DER certificate, and `caN` is the chain from the issuer upward.
+        The older `/tls/signClient` (v1) is deprecated, and otak-server does not implement it.
+      x-tak-source: com.bbn.tak.tls.CertManagerApi#signClientCertV2
+      x-otak-milestone: M2 (client) / M3 (server)
+      security: [ { basicAuth: [] }, { bearerAuth: [] } ]
+      parameters:
+        - name: clientUid
+          in: query
+          description: The EUD UID (for example `ANDROID-…`). It is recorded against the issued certificate.
+          schema: { type: string, default: '' }
+        - name: version
+          in: query
+          required: false
+          description: The client application version string.
+          schema: { type: string }
+        - name: Accept
+          in: header
+          required: false
+          schema: { type: string, enum: ['*/*', application/json, application/xml] }
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema: { type: string, description: 'PKCS#10 CSR in base64 or PEM form' }
+          application/pkcs10:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: The signed certificate and its CA chain.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrollmentJson' }
+            application/xml:
+              schema: { $ref: '#/components/schemas/EnrollmentXml' }
+        '400': { description: 'The CSR is malformed, or its subject does not match the authenticated user.' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/tls/makeClientKeyStore:
+    get:
+      tags: [Enrollment]
+      operationId: makeClientKeyStore
+      summary: Generate a key and certificate on the server and return them as PKCS#12
+      description: Server-side key generation. Clients that cannot build a CSR use it. otak-server offers it only when `enrollment.allow_server_keygen = true`.
+      x-tak-source: com.bbn.tak.tls.CertManagerApi#makeKeyStore (v2 = makeKeyStoreV2)
+      x-otak-milestone: M3
+      x-otak-verified: false
+      security: [ { basicAuth: [] }, { bearerAuth: [] } ]
+      parameters:
+        - { name: cn, in: query, required: true, schema: { type: string } }
+        - { name: clientUid, in: query, schema: { type: string } }
+        - { name: password, in: query, required: true, description: 'Password that protects the PKCS#12.', schema: { type: string } }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The PKCS#12 keystore.
+          content:
+            application/x-pkcs12:
+              schema: { type: string, format: binary }
+  /api/tls/profile/enrollment:
+    get:
+      tags: [Profiles]
+      operationId: getEnrollmentProfile
+      summary: Data package applied right after enrollment
+      description: Returns a zip data package that holds the preferences, maps and other files to apply after enrollment. A `204` response means there is no profile.
+      x-tak-source: com.bbn.marti.device.profile.api.ProfileAPI#getEnrollmentTimeProfiles
+      x-otak-milestone: M3
+      security: [ { basicAuth: [] }, { bearerAuth: [] } ]
+      parameters:
+        - { name: clientUid, in: query, required: true, schema: { type: string } }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The profile data package.
+          content:
+            application/zip: { schema: { type: string, format: binary } }
+        '204': { description: 'No enrollment profile applies to this user.' }
+  /api/device/profile/connection:
+    get:
+      tags: [Profiles]
+      operationId: getConnectionProfile
+      summary: Data package applied on each connection
+      x-tak-source: com.bbn.marti.device.profile.api.ProfileAPI#getConnectionTimeProfiles
+      x-otak-milestone: M3
+      parameters:
+        - { name: syncSecago, in: query, required: true, description: 'Seconds since the client last synced. Only profiles changed within that time are returned.', schema: { type: integer, format: int64 } }
+        - { name: clientUid, in: query, required: true, schema: { type: string } }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The profile data package.
+          content:
+            application/zip: { schema: { type: string, format: binary } }
+        '204': { description: 'Nothing has changed.' }
+
+  /api/clientEndPoints:
+    get:
+      tags: [Contacts]
+      operationId: getClientEndpoints
+      summary: Clients seen by the server
+      x-tak-source: com.bbn.marti.network.ContactManagerApi#getClientEndpoints
+      x-otak-milestone: M3
+      x-otak-verified: false
+      parameters:
+        - { name: secAgo, in: query, description: 'Only clients seen within this many seconds. 0 means no limit.', schema: { type: integer, format: int64, default: 0 } }
+        - { name: showCurrentlyConnectedClients, in: query, schema: { type: boolean, default: false } }
+        - { name: showMostRecentOnly, in: query, schema: { type: boolean, default: false } }
+        - { name: group, in: query, description: 'Filter by group name. Repeatable.', schema: { type: array, items: { type: string } }, style: form, explode: true }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The client endpoints.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/ClientEndpoint' } }
+  /api/contacts/all:
+    get:
+      tags: [Contacts]
+      operationId: getAllContactsLite
+      summary: Current subscriptions (connected contacts)
+      x-tak-source: com.bbn.marti.sync.api.ContactsApi#getAllContactsLite
+      x-otak-milestone: M3
+      x-otak-verified: false
+      parameters:
+        - { name: sortBy, in: query, schema: { type: string, enum: [CALLSIGN, UID], default: CALLSIGN } }
+        - { name: direction, in: query, schema: { type: string, enum: [ASCENDING, DESCENDING], default: ASCENDING } }
+        - { name: noFederates, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: A bare JSON array. This endpoint does **not** use the ApiResponse envelope.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/SubscriptionLite' } }
+
+  /api/groups/all:
+    get:
+      tags: [Groups]
+      operationId: getAllGroups
+      summary: Groups the caller belongs to
+      x-tak-source: com.bbn.marti.groups.GroupsApi#getAllGroups
+      x-otak-milestone: M3
+      x-otak-verified: false
+      parameters:
+        - { name: useCache, in: query, schema: { type: boolean, default: false } }
+        - { name: sendLatestSA, in: query, description: 'When true, the server re-sends the latest SA for the caller''s groups over the stream.', schema: { type: boolean, default: false } }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The caller's groups.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/Group' } }
+  /api/groups/active:
+    put:
+      tags: [Groups]
+      operationId: setActiveGroups
+      summary: Choose which of the caller's groups are active for the stream
+      x-tak-source: com.bbn.marti.sync.api.SubscriptionApi#setActiveGroups
+      x-otak-milestone: M8
+      x-otak-verified: false
+      parameters:
+        - { name: clientUid, in: query, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: array, items: { $ref: '#/components/schemas/Group' } }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200': { description: 'Active groups updated.' }
+
+  /sync/missionupload:
+    post:
+      tags: [Data Packages]
+      operationId: missionUpload
+      summary: Upload a data package (ATAK "Send to server")
+      description: |
+        A multipart upload of a data package zip. The returned URL is what the sender puts in the
+        `<fileshare senderUrl=…>` detail of a `b-f-t-r` CoT event. TAK Server only accepts `POST`.
+        A `PUT` gets the error "HTTP Put is not supported. Use HTTP POST instead". otak-server
+        behaves the same way.
+      x-tak-source: com.bbn.marti.sync.MissionPackageUploadServlet#doPost
+      x-otak-milestone: M3
+      parameters:
+        - { name: hash, in: query, required: true, description: 'SHA-256 of the zip in lowercase hex.', schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+        - { name: filename, in: query, required: true, schema: { type: string } }
+        - { name: creatorUid, in: query, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [assetfile]
+              properties:
+                assetfile: { type: string, format: binary }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The download URL of the stored package.
+          content:
+            text/plain:
+              schema: { type: string, format: uri }
+              example: https://takserver.example:8443/Marti/sync/content?hash=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+  /sync/missionquery:
+    get:
+      tags: [Data Packages]
+      operationId: missionQuery
+      summary: Check whether a data package exists
+      x-tak-source: com.bbn.marti.sync.MissionPackageQueryServlet
+      x-otak-milestone: M3
+      parameters:
+        - { name: hash, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 'The package exists. The body is its download URL.', content: { text/plain: { schema: { type: string, format: uri } } } }
+        '404': { description: 'Unknown hash.' }
+  /sync/content:
+    get:
+      tags: [Data Packages]
+      operationId: getContent
+      summary: Download a stored file by hash or UID
+      x-tak-source: com.bbn.marti.sync.ContentServlet
+      x-otak-milestone: M3
+      parameters:
+        - { name: hash, in: query, schema: { type: string } }
+        - { name: uid, in: query, schema: { type: string } }
+        - { name: receiver, in: query, description: 'UID of the downloading client. Used for delivery tracking.', schema: { type: string } }
+      responses:
+        '200': { description: 'The file bytes.', content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        '404': { description: 'Not found, or not visible to the caller''s groups.' }
+  /sync/upload:
+    post:
+      tags: [Data Packages]
+      operationId: enterpriseSyncUpload
+      summary: Generic Enterprise Sync upload (not a data package)
+      x-tak-source: com.bbn.marti.sync.UploadServlet
+      x-otak-milestone: M8
+      x-otak-verified: false
+      parameters:
+        - { name: name, in: query, schema: { type: string } }
+        - { name: keywords, in: query, schema: { type: string } }
+        - { name: creatorUid, in: query, schema: { type: string } }
+      requestBody:
+        content:
+          application/octet-stream: { schema: { type: string, format: binary } }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200': { description: 'Metadata of the stored resource.', content: { application/json: { schema: { $ref: '#/components/schemas/Resource' } } } }
+  /api/sync/search:
+    get:
+      tags: [Data Packages]
+      operationId: searchSync
+      summary: Search Enterprise Sync resources
+      x-tak-source: com.bbn.marti.sync.api.MissionApi#searchSync
+      x-otak-milestone: M8
+      x-otak-verified: false
+      parameters:
+        - { name: box, in: query, description: 'Bounding box `minLat,minLon,maxLat,maxLon`', schema: { type: string } }
+        - { name: circle, in: query, description: 'Circle `lat,lon,radiusMeters`', schema: { type: string } }
+        - { name: startTime, in: query, schema: { type: string, format: date-time } }
+        - { name: endTime, in: query, schema: { type: string, format: date-time } }
+        - { name: minAltitude, in: query, schema: { type: number } }
+        - { name: maxAltitude, in: query, schema: { type: number } }
+        - { name: filename, in: query, schema: { type: string } }
+        - { name: keywords, in: query, schema: { type: array, items: { type: string } }, explode: true }
+        - { name: mimetype, in: query, schema: { type: string } }
+        - { name: name, in: query, schema: { type: string } }
+        - { name: uid, in: query, schema: { type: string } }
+        - { name: hash, in: query, schema: { type: string } }
+        - { name: mission, in: query, schema: { type: string } }
+        - { name: tool, in: query, schema: { type: string } }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: The matching resources.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/Resource' } }
+
+components:
+  securitySchemes:
+    mutualTLS:
+      type: mutualTLS
+      description: An X.509 client certificate issued by the server CA (port 8443).
+    basicAuth:
+      type: http
+      scheme: basic
+      description: Username and password for the file, LDAP or AD backend (port 8446).
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token from `POST /oauth/token` (see `otak-api.yaml` → OAuth).
+    accessTokenCookie:
+      type: apiKey
+      in: cookie
+      name: access_token
+      description: The same JWT, set by the token endpoint as an HttpOnly, SameSite=Strict cookie.
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials.
+  schemas:
+    ApiResponse:
+      type: object
+      description: The standard TAK Server JSON envelope (`com.bbn.marti.cot.search.model.ApiResponse`).
+      required: [version, type, data]
+      properties:
+        version: { type: string, description: 'Envelope version. Currently "3".', examples: ['3'] }
+        type: { type: string, description: 'Java type name of `data` (simple or fully qualified name).' }
+        data: { description: 'The payload.' }
+        messages: { type: array, items: { type: string } }
+        nodeId: { type: string, description: 'ID of the cluster node that answered.' }
+    ServerConfig:
+      type: object
+      x-tak-source: com.bbn.marti.util.VersionApi$ServerConfig
+      properties:
+        version: { type: string, examples: [5.9-RELEASE-24] }
+        api: { type: string, description: 'Marti API level.', examples: ['3'] }
+        hostname: { type: string }
+    CertificateConfig:
+      type: object
+      xml: { name: certificateConfig }
+      properties:
+        validityDays: { type: integer, xml: { attribute: true } }
+        nameEntries:
+          type: array
+          xml: { name: nameEntries, wrapped: true }
+          items:
+            type: object
+            xml: { name: nameEntry }
+            properties:
+              name: { type: string, enum: [C, ST, L, O, OU], xml: { attribute: true } }
+              value: { type: string, xml: { attribute: true } }
+    EnrollmentJson:
+      type: object
+      required: [signedCert]
+      minProperties: 2
+      description: '`signedCert` plus at least `ca0`.'
+      properties:
+        signedCert: { type: string, contentEncoding: base64, description: 'DER client certificate.' }
+      patternProperties:
+        '^ca[0-9]+$': { type: string, contentEncoding: base64, description: 'DER CA certificate. ca0 is the issuer.' }
+    EnrollmentXml:
+      type: object
+      xml: { name: enrollment }
+      properties:
+        signedCert: { type: string }
+        ca: { type: array, items: { type: string, xml: { name: ca } } }
+    ClientEndpoint:
+      type: object
+      x-tak-source: com.bbn.marti.remote.ClientEndpoint
+      properties:
+        callsign: { type: string }
+        uid: { type: string }
+        username: { type: string }
+        team: { type: string }
+        role: { type: string }
+        lastEventTime: { type: string, format: date-time }
+        lastStatus: { type: string, enum: [Connected, Disconnected] }
+        groups: { type: string, description: 'Comma-separated group names.' }
+    SubscriptionLite:
+      type: object
+      x-tak-source: com.bbn.marti.remote.RemoteSubscriptionLite
+      properties:
+        filterGroups: { type: array, items: { type: string } }
+        notes: { type: string }
+        callsign: { type: string }
+        team: { type: string }
+        role: { type: string }
+        takv: { type: string, description: 'Client software, for example "ATAK-CIV 5.9.0.4 (Pixel 8)".' }
+        uid: { type: string }
+    Group:
+      type: object
+      x-tak-source: com.bbn.marti.remote.groups.Group
+      properties:
+        name: { type: string }
+        distinguishedName: { type: string }
+        direction: { type: string, enum: [IN, OUT], description: 'IN means the user receives from the group. OUT means the user sends to it.' }
+        created: { type: string, format: date-time }
+        type: { type: string, enum: [SYSTEM, LDAP] }
+        bitpos: { type: integer, description: 'Bit position in the group vector.' }
+        active: { type: boolean }
+        description: { type: string }
+    Resource:
+      type: object
+      x-tak-source: com.bbn.marti.sync.model.Resource
+      properties:
+        id: { type: integer }
+        filename: { type: string }
+        keywords: { type: array, items: { type: string } }
+        mimeType: { type: string }
+        contentType: { type: string }
+        name: { type: string }
+        submissionTime: { type: string, format: date-time }
+        submitter: { type: string }
+        uid: { type: string }
+        creatorUid: { type: string }
+        hash: { type: string }
+        size: { type: integer, format: int64 }
+        tool: { type: string }
+        groups: { type: array, items: { type: string } }
+        expiration: { type: integer, format: int64, description: 'Unix seconds. -1 means it never expires.' }
+        latitude: { type: number }
+        longitude: { type: number }
+        altitude: { type: number }

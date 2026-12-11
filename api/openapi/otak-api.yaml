@@ -1,0 +1,295 @@
+openapi: 3.1.0
+info:
+  title: otak-server Web API
+  version: 0.1.0
+  summary: Web login (TAK-compatible OAuth) and the otakrs onboarding API used by otak-wasm and the admin UI.
+  description: |
+    This spec has two parts.
+
+    1. **TAK-compatible web authentication** (`/oauth/token`). It mirrors TAK Server 5.9, so WebTAK and
+       otak-wasm can log in to either server the same way. In TAK Server the password grant is
+       handled by `com.bbn.marti.oauth.PasswordGrantAuthenticationConverter`, and the token comes
+       back both as JSON and as an `access_token` cookie.
+    2. **otakrs extensions** under `/otak/api/v1`, for onboarding devices: one-time enrollment
+       tokens, QR codes, connection data packages, and certificate signing from a browser-generated CSR.
+       TAK Server has no equivalent, so otak-wasm feature-detects them through
+       `GET /otak/api/v1/capabilities`.
+
+    The live CoT stream for web clients (`/takproto/1`) is a WebSocket. AsyncAPI describes it in
+    `api/asyncapi/tak-streams.yaml`. Design rationale: wiki pages RFC-0001 and ADR-0012.
+  license: { name: MIT, identifier: MIT }
+externalDocs:
+  url: https://github.com/OpenHATOS/otakrs/wiki/Web-Services
+servers:
+  - url: https://{host}:8443
+    variables: { host: { default: otak.example } }
+  - url: https://{host}:8446
+    description: The enrollment connector. Serves `/oauth/token` and the enrollment-token redemption flow without a client certificate.
+    variables: { host: { default: otak.example } }
+tags:
+  - name: OAuth
+    description: TAK-compatible token endpoint.
+  - name: Session
+    description: Who the caller is, and logout.
+  - name: Onboarding
+    description: Getting EUDs (ATAK, iTAK, WinTAK, otakrs apps) enrolled and connected.
+  - name: Meta
+    description: Server discovery.
+security:
+  - bearerAuth: []
+  - accessTokenCookie: []
+
+paths:
+  /oauth/token:
+    post:
+      tags: [OAuth]
+      operationId: issueToken
+      summary: Exchange a username and password for a JWT (OAuth2 password grant)
+      description: |
+        Compatible with TAK Server. On success the server returns the token as JSON and also sets
+        `Set-Cookie: access_token=<jwt>; HttpOnly; Secure; SameSite=Strict; Path=/`, so browser
+        WebSocket connections to `/takproto/1` are authenticated automatically.
+        The token lifetime equals the HTTP session timeout (default 12 h).
+        Use `grant_type=refresh_token` to renew it.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              oneOf:
+                - type: object
+                  title: Password grant
+                  required: [grant_type, username, password]
+                  properties:
+                    grant_type: { const: password }
+                    username: { type: string }
+                    password: { type: string, format: password }
+                - type: object
+                  title: Refresh grant
+                  required: [grant_type, refresh_token]
+                  properties:
+                    grant_type: { const: refresh_token }
+                    refresh_token: { type: string }
+      responses:
+        '200':
+          description: Token issued.
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+              description: '`access_token=<jwt>; HttpOnly; Secure; SameSite=Strict; Path=/`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '400':
+          description: '`invalid_request`, or `invalid_grant` for bad credentials (RFC 6749 §5.2).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OAuthError' }
+
+  /otak/api/v1/capabilities:
+    get:
+      tags: [Meta]
+      operationId: getCapabilities
+      summary: Feature discovery. A 404 means the server is not otak-server (for example the official TAK Server).
+      security: []
+      responses:
+        '404': { description: 'Not an otak-server. Clients must then use only the TAK-compatible features.' }
+        '200':
+          description: Server capabilities.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Capabilities' }
+  /otak/api/v1/session:
+    get:
+      tags: [Session]
+      operationId: whoAmI
+      summary: The authenticated principal behind the token or cookie
+      responses:
+        '200':
+          description: The current user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Principal' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      tags: [Session]
+      operationId: logout
+      summary: Revoke the current token and clear the cookie
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '204': { description: 'Logged out.' }
+
+  /otak/api/v1/enrollment-tokens:
+    post:
+      tags: [Onboarding]
+      operationId: createEnrollmentToken
+      summary: Create a one-time enrollment token for a device
+      description: |
+        The returned `uri` uses ATAK's enrollment deep-link format. When ATAK scans it as a QR code,
+        ATAK enrolls on port 8446 with `username` and `token` (in place of the password) through
+        `/Marti/api/tls/config` and `/Marti/api/tls/signClient/v2`.
+        A token is valid for **one** successful `signClient` call, or until it expires.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ttlSeconds: { type: integer, minimum: 60, maximum: 86400, default: 900 }
+                label: { type: string, maxLength: 64, description: 'Free text shown in the admin UI.', examples: ['Pixel 8 - Alpha 1'] }
+      responses:
+        '201':
+          description: Token created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrollmentToken' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /otak/api/v1/enrollment-tokens/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Onboarding]
+      operationId: revokeEnrollmentToken
+      summary: Revoke an unused token
+      responses:
+        '204': { description: 'Revoked.' }
+        '404': { description: 'Unknown token, or a token owned by another user.' }
+  /otak/api/v1/enrollment-tokens/{id}/qr.svg:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Onboarding]
+      operationId: getEnrollmentQr
+      summary: The token URI as an SVG QR code
+      responses:
+        '200':
+          description: The QR code.
+          content:
+            image/svg+xml: { schema: { type: string } }
+        '410': { description: 'The token has expired or was already used.' }
+
+  /otak/api/v1/connection-package:
+    get:
+      tags: [Onboarding]
+      operationId: getConnectionPackage
+      summary: Data package that configures a TAK client to connect to this server
+      description: |
+        Returns a zip with `MANIFEST/manifest.xml`, a `.pref` that holds a `cot_streams` entry
+        (`connectString0=<host>:8089:ssl`), and `truststore-root.p12`.
+        * `mode=enroll` (default): the package sets `enrollForCertificateWithTrust0=true`, so the
+          client enrolls on first connect. The package holds no private key.
+        * `mode=certificate`: the server issues a client certificate for the caller and embeds it
+          as a password-protected PKCS#12. This needs `enrollment.allow_server_keygen = true`.
+      parameters:
+        - { name: platform, in: query, schema: { type: string, enum: [atak, itak, wintak, otak], default: atak } }
+        - { name: mode, in: query, schema: { type: string, enum: [enroll, certificate], default: enroll } }
+      responses:
+        '200':
+          description: The connection package.
+          headers:
+            Content-Disposition: { schema: { type: string }, description: 'attachment; filename="<host>-<platform>.zip"' }
+          content:
+            application/zip: { schema: { type: string, format: binary } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: '`mode=certificate` was requested, but server-side key generation is disabled.' }
+
+  /otak/api/v1/certs:
+    post:
+      tags: [Onboarding]
+      operationId: signBrowserCsr
+      summary: Sign a CSR that otak-wasm generated in the browser
+      description: |
+        Equivalent to `/Marti/api/tls/signClient/v2`, but authenticated by token or cookie and
+        answered in PEM, which is easier for browser code. The server sets the certificate CN to the
+        principal's username and ignores the CN in the CSR.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csrPem, clientUid]
+              properties:
+                csrPem: { type: string, description: 'PKCS#10 in PEM form.' }
+                clientUid: { type: string }
+      responses:
+        '201':
+          description: The signed certificate and its chain.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [certificatePem, chainPem]
+                properties:
+                  certificatePem: { type: string }
+                  chainPem: { type: array, items: { type: string } }
+                  notAfter: { type: string, format: date-time }
+        '400': { description: 'Invalid CSR, or an unsupported key type. RSA-2048+ and EC P-256/P-384 are accepted.' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    accessTokenCookie: { type: apiKey, in: cookie, name: access_token }
+  responses:
+    Unauthorized:
+      description: Missing, expired or revoked token.
+  schemas:
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        token_type: { const: Bearer }
+        expires_in: { type: integer, description: 'Seconds.' }
+        refresh_token: { type: string }
+        scope: { type: string }
+    OAuthError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, enum: [invalid_request, invalid_grant, unsupported_grant_type, invalid_client] }
+        error_description: { type: string }
+    Capabilities:
+      type: object
+      required: [server, version, features]
+      properties:
+        server: { const: otak-server }
+        version: { type: string }
+        features:
+          type: array
+          items: { type: string, enum: [enrollment-tokens, connection-package, browser-csr, takproto-ws, missions, federation] }
+        ports:
+          type: object
+          properties:
+            streamTls: { type: integer, default: 8089 }
+            api: { type: integer, default: 8443 }
+            enrollment: { type: integer, default: 8446 }
+    Principal:
+      type: object
+      required: [username, groups]
+      properties:
+        username: { type: string }
+        uid: { type: string, description: 'The web client UID used on /takproto/1 (`WEB-<id>`).' }
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              direction: { type: string, enum: [IN, OUT] }
+        roles: { type: array, items: { type: string, enum: [user, admin] } }
+        expires: { type: string, format: date-time }
+    EnrollmentToken:
+      type: object
+      required: [id, token, uri, expires]
+      properties:
+        id: { type: string, format: uuid }
+        token: { type: string, description: 'Shown once. Only a hash is stored.' }
+        uri:
+          type: string
+          format: uri
+          examples: ['tak://com.atakmap.app/enroll?host=otak.example&username=alice&token=3q2-Yw...']
+        qrUrl: { type: string, format: uri-reference }
+        expires: { type: string, format: date-time }
+        label: { type: string }
