@@ -26,3 +26,6 @@ rustc-ice-*.txt
 # tak.gov downloads (not redistributable) - keep local only
 /tak-gov/*
 !/tak-gov/README.md
+
+# Local API validator dependencies
+/api/node_modules/

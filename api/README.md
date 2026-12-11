@@ -6,13 +6,8 @@ These files are the machine-readable contracts for otak-server's web services. T
 |---|---|---|
 | `openapi/marti-api.yaml` | OpenAPI 3.1 | The TAK Server–compatible Marti REST subset (version, enrollment, profiles, contacts, groups, data packages) |
 | `openapi/otak-api.yaml` | OpenAPI 3.1 | `/oauth/token` (TAK-compatible) and the otakrs extensions under `/otak/api/v1` |
-| `asyncapi/tak-streams.yaml` | AsyncAPI 3.0 | The `/takproto/1` WebSocket, the 8089/8087 CoT stream and mesh multicast |
+| `asyncapi/tak-streams.yaml` | AsyncAPI 3.1 | The `/takproto/1` WebSocket, the 8089/8087 CoT stream and mesh multicast |
 
 Each Marti operation records its upstream origin in `x-tak-source`, its otakrs milestone in `x-otak-milestone`, and `x-otak-verified: false` when its shape has not yet been confirmed against a captured response.
 
-Lint:
-
-```sh
-npx @redocly/cli lint api/openapi/*.yaml
-npx @asyncapi/cli validate api/asyncapi/tak-streams.yaml
-```
+Run `just api` from the repository root to install the locked validators and check all three contracts.

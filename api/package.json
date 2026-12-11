@@ -1,0 +1,11 @@
+{
+  "name": "otakrs-api-tooling",
+  "private": true,
+  "scripts": {
+    "lint": "redocly lint openapi/*.yaml && asyncapi validate asyncapi/tak-streams.yaml"
+  },
+  "devDependencies": {
+    "@asyncapi/cli": "6.3.1",
+    "@redocly/cli": "2.91.0"
+  }
+}

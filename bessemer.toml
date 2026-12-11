@@ -1,0 +1,6 @@
+target-level = 1
+fail-on = "never"
+
+[exempt]
+"cargo/license-dual" = "ADR-0010 establishes MIT as the project license."
+"governance/license-files" = "The root LICENSE is the single MIT license selected in ADR-0010."

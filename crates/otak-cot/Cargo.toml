@@ -1,0 +1,12 @@
+[package]
+name = "otak-cot"
+version = "0.1.0"
+description = "Cursor on Target event model and XML codec"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

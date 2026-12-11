@@ -1,0 +1,12 @@
+[package]
+name = "otak-proto"
+version = "0.1.0"
+description = "TAK Protocol v1 messages, framing, and negotiation"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
