@@ -1,0 +1,406 @@
+//! Web Mercator math stays in f64; only viewport-relative pixels go to Iced.
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "tile indices fit i32 at zoom <= 19; canvas uses f32 pixels"
+)]
+use crate::{App, Message};
+use iced::{
+    Color, Point, Rectangle, Renderer, Size, Theme, Vector, mouse,
+    widget::canvas::{self, Frame, Geometry, Path, event::Status},
+};
+use otak_cot::{Feature, Kind, Pin, Vertex};
+use std::f64::consts::{PI, TAU};
+
+#[derive(Debug, Copy, Clone, Hash, Eq, PartialEq)]
+pub struct Tile(pub u8, pub i32, pub i32);
+
+#[derive(Debug, Clone, Copy)]
+pub struct Viewport {
+    x: f64,
+    y: f64,
+    pub zoom: u8,
+    pub size: Size,
+}
+
+fn project(lat: f64, lon: f64) -> (f64, f64) {
+    (
+        (lon + 180.) / 360.,
+        0.5 - lat.to_radians().tan().asinh() / TAU,
+    )
+}
+
+impl Viewport {
+    pub fn new(size: Size) -> Self {
+        let (x, y) = project(40.73, -73.99);
+        Self {
+            x,
+            y,
+            zoom: 12,
+            size,
+        }
+    }
+    fn scale(self) -> f64 {
+        f64::from(256 << self.zoom)
+    }
+    fn origin(self) -> (f64, f64) {
+        (
+            self.x * self.scale() - f64::from(self.size.width) / 2.,
+            self.y * self.scale() - f64::from(self.size.height) / 2.,
+        )
+    }
+    pub fn center(&mut self, pin: Pin) {
+        (self.x, self.y) = project(pin.lat, pin.lon);
+    }
+    pub fn pan(&mut self, delta: Vector) {
+        self.x = (self.x - f64::from(delta.x) / self.scale()).rem_euclid(1.);
+        self.y = (self.y - f64::from(delta.y) / self.scale()).clamp(0., 1.);
+    }
+    pub fn zoom(&mut self, step: i8, anchor: Option<Point>) {
+        let offset = anchor.map_or(Vector::ZERO, |p| {
+            p - Rectangle::with_size(self.size).center()
+        });
+        self.pan(-offset);
+        self.zoom = self.zoom.saturating_add_signed(step).clamp(2, 19);
+        self.pan(offset);
+    }
+    fn vertex(self, p: Point) -> Option<Vertex> {
+        let (left, top) = self.origin();
+        let y = (top + f64::from(p.y)) / self.scale();
+        if !(0.0..=1.0).contains(&y) {
+            return None;
+        }
+        Some(Vertex {
+            lat: (PI - TAU * y).sinh().atan().to_degrees(),
+            lon: ((left + f64::from(p.x)) / self.scale()).rem_euclid(1.) * 360. - 180.,
+        })
+    }
+    fn positions(self, pin: Vertex) -> impl Iterator<Item = Point> {
+        let (x, y) = project(pin.lat, pin.lon);
+        let (left, top) = self.origin();
+        let world = self.scale();
+        let start = (x * world - left + 16.).rem_euclid(world) - 16.;
+        std::iter::successors(Some(start), move |x| Some(x + world))
+            .take_while(move |x| *x < f64::from(self.size.width) + 16.)
+            .map(move |x| Point::new(x as f32, (y * world - top) as f32))
+    }
+    fn path_points(self, vertices: &[Vertex]) -> impl Iterator<Item = (f64, f64)> + Clone {
+        let (left, top) = self.origin();
+        let world = self.scale();
+        // Unwrap each edge against the previous vertex, not the viewport.
+        vertices.iter().scan(self.x, move |previous, vertex| {
+            let (x, y) = project(vertex.lat, vertex.lon);
+            let unwrapped = x + (*previous - x).round();
+            *previous = unwrapped;
+            Some((unwrapped * world - left, y * world - top))
+        })
+    }
+
+    fn draw_path(
+        self,
+        frame: &mut Frame,
+        vertices: &[Vertex],
+        kind: Kind,
+        draft: bool,
+        selected: bool,
+    ) {
+        if vertices.is_empty() {
+            return;
+        }
+        let points = self.path_points(vertices);
+        let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (x, y) in points.clone() {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        if min_y > f64::from(self.size.height) + 6. || max_y < -6. {
+            return;
+        }
+        let closed = kind == Kind::Polygon && vertices.len() >= 3;
+        let ink = if draft {
+            iced::color!(0x98_3a_08)
+        } else if kind == Kind::Polygon {
+            iced::color!(0x00_63_58)
+        } else {
+            iced::color!(0x54_32_a8)
+        };
+        let world = self.scale();
+        let mut shift = ((-6. - max_x) / world).ceil() * world;
+        while min_x + shift <= f64::from(self.size.width) + 6. {
+            let screen = points
+                .clone()
+                .map(|(x, y)| Point::new((x + shift) as f32, y as f32));
+            if vertices.len() >= 2 {
+                let path = Path::new(|builder| {
+                    for (i, p) in screen.clone().enumerate() {
+                        if i == 0 {
+                            builder.move_to(p);
+                        } else {
+                            builder.line_to(p);
+                        }
+                    }
+                    if closed {
+                        builder.close();
+                    }
+                });
+                if closed {
+                    frame.fill(&path, Color { a: 0.22, ..ink });
+                }
+                let width = if selected { 4.5 } else { 3. };
+                frame.stroke(
+                    &path,
+                    canvas::Stroke::default()
+                        .with_color(Color::WHITE)
+                        .with_width(width + 3.),
+                );
+                frame.stroke(
+                    &path,
+                    canvas::Stroke::default().with_color(ink).with_width(width),
+                );
+            }
+            if draft || selected {
+                for p in screen {
+                    frame.fill(&Path::circle(p, 5.), ink);
+                    frame.fill(&Path::circle(p, 2.5), Color::WHITE);
+                }
+            }
+            shift += world;
+        }
+    }
+
+    pub fn tiles(self) -> impl Iterator<Item = (Tile, Rectangle)> {
+        let (left, top) = self.origin();
+        let count = 1 << self.zoom;
+        let xs = (left / 256.).floor() as i32
+            ..((left + f64::from(self.size.width)) / 256.).ceil() as i32;
+        let ys = (top / 256.).floor().max(0.) as i32
+            ..(((top + f64::from(self.size.height)) / 256.).ceil() as i32).min(count);
+        ys.flat_map(move |y| {
+            xs.clone().map(move |x| {
+                // Iced 0.13 rotates image bounds by 2π before tiny-skia
+                // truncates them. Keep roundoff inside the intended pixel.
+                let raster = |pixel: f64| (pixel.round() + 0.25 * pixel.signum()) as f32;
+                let position = Point::new(
+                    raster(f64::from(x * 256) - left),
+                    raster(f64::from(y * 256) - top),
+                );
+                (
+                    Tile(self.zoom, x.rem_euclid(count), y),
+                    Rectangle::new(position, Size::new(256., 256.)),
+                )
+            })
+        })
+    }
+}
+
+pub struct Base<'a>(pub &'a App);
+impl canvas::Program<Message> for Base<'_> {
+    type State = ();
+    fn draw(
+        &self,
+        (): &(),
+        renderer: &Renderer,
+        _: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        for (key, rect) in self.0.map.tiles() {
+            if let Some(tile) = self.0.tiles.get(&key) {
+                frame.draw_image(rect, &tile.handle);
+            }
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
+#[derive(Default)]
+pub struct Drag {
+    start: Option<Point>,
+    moving: bool,
+}
+impl canvas::Program<Message> for App {
+    type State = Drag;
+    fn update(
+        &self,
+        drag: &mut Drag,
+        event: canvas::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> (Status, Option<Message>) {
+        use mouse::{
+            Button::Left,
+            Event::{ButtonPressed, ButtonReleased, CursorMoved, WheelScrolled},
+            ScrollDelta,
+        };
+        let here = cursor.position_in(bounds);
+        let msg = match event {
+            canvas::Event::Mouse(ButtonPressed(Left)) if here.is_some() => {
+                drag.start = here;
+                drag.moving = false;
+                None
+            }
+            canvas::Event::Mouse(CursorMoved { .. }) if drag.start.is_some() => {
+                here.zip(drag.start).and_then(|(end, start)| {
+                    drag.moving |= end.distance(start) > 4.;
+                    if drag.moving {
+                        drag.start = here;
+                        Some(Message::Pan(end - start))
+                    } else {
+                        None
+                    }
+                })
+            }
+            canvas::Event::Mouse(ButtonReleased(Left)) if drag.start.take().is_some() => {
+                if drag.moving {
+                    None
+                } else {
+                    here.and_then(|p| self.map.vertex(p)).map(Message::Click)
+                }
+            }
+            canvas::Event::Mouse(WheelScrolled {
+                delta: ScrollDelta::Lines { y, .. } | ScrollDelta::Pixels { y, .. },
+            }) if here.is_some() && y != 0. => {
+                Some(Message::Zoom(if y > 0. { 1 } else { -1 }, here))
+            }
+            _ => return (Status::Ignored, None),
+        };
+        (Status::Captured, msg)
+    }
+    fn mouse_interaction(
+        &self,
+        drag: &Drag,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if drag.start.is_some() {
+            mouse::Interaction::Grabbing
+        } else if cursor.is_over(bounds) {
+            mouse::Interaction::Crosshair
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+    fn draw(
+        &self,
+        _: &Drag,
+        renderer: &Renderer,
+        _: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        for (i, feature) in self.features.iter().enumerate() {
+            if let Feature::Drawing(drawing) = feature {
+                self.map.draw_path(
+                    &mut frame,
+                    drawing.vertices(),
+                    feature.kind(),
+                    false,
+                    i == self.selected,
+                );
+            }
+        }
+        for (i, feature) in self.features.iter().enumerate() {
+            let Feature::Pin(pin) = feature else {
+                continue;
+            };
+            for tip in self.map.positions(Vertex {
+                lat: pin.lat,
+                lon: pin.lon,
+            }) {
+                if tip.y < 0. || tip.y > bounds.height + 32. {
+                    continue;
+                }
+                let center = tip - Vector::new(0., 20.);
+                let outline = Path::new(|path| {
+                    path.move_to(tip);
+                    path.bezier_curve_to(
+                        tip + Vector::new(-5., -9.),
+                        center + Vector::new(-11., 7.),
+                        center - Vector::new(11., 0.),
+                    );
+                    path.bezier_curve_to(
+                        center + Vector::new(-11., -15.),
+                        center + Vector::new(11., -15.),
+                        center + Vector::new(11., 0.),
+                    );
+                    path.bezier_curve_to(
+                        center + Vector::new(11., 7.),
+                        tip + Vector::new(5., -9.),
+                        tip,
+                    );
+                    path.close();
+                });
+                frame.stroke(
+                    &outline,
+                    canvas::Stroke::default()
+                        .with_width(4.)
+                        .with_color(Color::WHITE),
+                );
+                frame.fill(
+                    &outline,
+                    if i == self.selected {
+                        iced::color!(0xc3_30_21)
+                    } else {
+                        iced::color!(0x14_4b_77)
+                    },
+                );
+                frame.fill(&Path::circle(center, 4.), Color::WHITE);
+            }
+        }
+        self.map.draw_path(
+            &mut frame,
+            &self.editor.points,
+            self.editor.kind,
+            true,
+            true,
+        );
+        vec![frame.into_geometry()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn line_crosses_dateline_without_spanning_the_map() {
+        let mut map = Viewport::new(Size::new(900., 600.));
+        map.x = 0.;
+        let vertices = [
+            Vertex {
+                lat: 0.,
+                lon: 179.99,
+            },
+            Vertex {
+                lat: 0.,
+                lon: -179.99,
+            },
+        ];
+        let mut points = map.path_points(&vertices);
+        let (left, _) = points.next().unwrap();
+        let (right, _) = points.next().unwrap();
+        assert!(left < 450. && right > 450. && right - left < 60.);
+    }
+
+    #[test]
+    fn click_round_trips_across_zoom_and_dateline() {
+        let mut map = Viewport::new(Size::new(900., 600.));
+        map.x = 0.999_99;
+        let click = Point::new(720., 120.);
+        let pin = map.vertex(click).unwrap();
+        assert!(pin.lon < -179.);
+        map.zoom(6, Some(click));
+        assert!(map.positions(pin).next().unwrap().distance(click) < 0.01);
+        map.pan(Vector::new(-13., 22.));
+        assert!(
+            map.positions(pin)
+                .next()
+                .unwrap()
+                .distance(Point::new(707., 142.))
+                < 0.01
+        );
+    }
+}

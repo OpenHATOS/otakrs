@@ -8,5 +8,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+roxmltree = "0.21"
+jiff = { version = "1.1", default-features = false, features = ["alloc"] }
+uuid = "1"
+
 [lints]
 workspace = true

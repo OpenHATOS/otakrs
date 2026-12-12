@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/otak-cot", "crates/otak-proto"]
+members = [
+    "apps/otak-map",
+    "apps/otak-server",
+    "crates/otak-cot",
+    "crates/otak-pins",
+    "crates/otak-proto",
+]
 resolver = "3"
 
 [workspace.package]

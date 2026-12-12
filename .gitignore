@@ -29,3 +29,6 @@ rustc-ice-*.txt
 
 # Local API validator dependencies
 /api/node_modules/
+
+# Default local pin archive
+/otak-pins.redb

@@ -1,0 +1,362 @@
+mod editor;
+mod map;
+mod network;
+
+use editor::Editor;
+use iced::{
+    Alignment, Element, Fill, Point, Size, Subscription, Task, Theme, Vector, color,
+    widget::{Space, button, canvas, column, container, horizontal_space, row, stack, text},
+    window,
+};
+use map::{Tile, Viewport};
+use network::{Network, TileImage};
+use otak_cot::{Feature, Kind, Vertex};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
+
+const INITIAL: Size = Size::new(960., 640.);
+const HEADER: f32 = 56.;
+const FOOTER: f32 = 46.;
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let network = Network::new()?;
+    iced::application("otakrs • Shared map", App::update, App::view)
+        .window(window::Settings {
+            size: INITIAL,
+            min_size: Some(Size::new(740., 400.)),
+            ..window::Settings::default()
+        })
+        .theme(|_| Theme::Dark)
+        .subscription(|_| {
+            Subscription::batch([
+                iced::time::every(Duration::from_millis(800)).map(|_| Message::Sync),
+                window::resize_events().map(|(_, size)| Message::Resize(size)),
+            ])
+        })
+        .run_with(move || App::new(network))?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+enum Message {
+    Sync,
+    Received(Result<Vec<(i64, Feature)>, String>),
+    Tool(Kind),
+    Click(Vertex),
+    Undo,
+    Cancel,
+    Finish,
+    Sent(Kind, Result<(), String>),
+    Select(usize),
+    Pan(Vector),
+    Zoom(i8, Option<Point>),
+    Resize(Size),
+    Loaded(Tile, Option<TileImage>),
+    RetryTiles,
+}
+
+struct App {
+    network: Arc<Network>,
+    map: Viewport,
+    tiles: HashMap<Tile, TileImage>,
+    loading: HashSet<Tile>,
+    failed: HashSet<Tile>,
+    features: Vec<Feature>,
+    editor: Editor,
+    selected: usize,
+    cursor: i64,
+    reading: bool,
+    pending: usize,
+    status: &'static str,
+    send_failed: bool,
+}
+
+fn map_size(window: Size) -> Size {
+    Size::new(window.width, (window.height - HEADER - FOOTER).max(0.))
+}
+
+impl App {
+    fn new(network: Network) -> (Self, Task<Message>) {
+        let mut app = Self {
+            network: Arc::new(network),
+            map: Viewport::new(map_size(INITIAL)),
+            tiles: HashMap::new(),
+            loading: HashSet::new(),
+            failed: HashSet::new(),
+            features: Vec::new(),
+            editor: Editor::new(Kind::Pin),
+            selected: 0,
+            cursor: 0,
+            reading: false,
+            pending: 0,
+            status: "Connecting",
+            send_failed: false,
+        };
+        let start = Task::batch([app.sync(), app.load_tiles()]);
+        (app, start)
+    }
+
+    fn sync(&mut self) -> Task<Message> {
+        if self.reading {
+            return Task::none();
+        }
+        self.reading = true;
+        let network = self.network.clone();
+        let cursor = self.cursor;
+        Task::perform(
+            async move { network.read(cursor).await.map_err(|e| e.to_string()) },
+            Message::Received,
+        )
+    }
+
+    fn load_tiles(&mut self) -> Task<Message> {
+        let mut jobs = Vec::new();
+        // Display all disk hits before refreshing expired tiles.
+        for refresh in [false, true] {
+            for (key, _) in self.map.tiles() {
+                if self.loading.len() >= 4 {
+                    break;
+                }
+                let tile = self.tiles.get(&key);
+                if tile.is_some() != refresh
+                    || tile.is_some_and(|image| !image.stale || self.network.cache_only)
+                    || self.failed.contains(&key)
+                    || !self.loading.insert(key)
+                {
+                    continue;
+                }
+                let network = self.network.clone();
+                jobs.push(Task::perform(
+                    async move { network.tile(key, refresh).await },
+                    move |result| {
+                        if let Err(e) = &result {
+                            eprintln!("Tile {key:?}: {e}");
+                        }
+                        Message::Loaded(key, result.ok())
+                    },
+                ));
+            }
+        }
+        Task::batch(jobs)
+    }
+
+    fn publish(&mut self, feature: Option<Feature>) -> Task<Message> {
+        let Some(feature) = feature else {
+            return Task::none();
+        };
+        let network = self.network.clone();
+        let kind = feature.kind();
+        self.pending += 1;
+        self.send_failed = false;
+        Task::perform(
+            async move {
+                network
+                    .publish(feature.to_xml(jiff::Timestamp::now()))
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            move |result| Message::Sent(kind, result),
+        )
+    }
+
+    fn update(&mut self, msg: Message) -> Task<Message> {
+        match msg {
+            Message::Sync => return self.sync(),
+            Message::Received(result) => {
+                self.reading = false;
+                match result {
+                    Ok(records) => {
+                        self.status = "Connected";
+                        let more = records.len() == otak_pins::PAGE_SIZE;
+                        for (id, feature) in records {
+                            self.selected = self.features.len();
+                            self.features.push(feature);
+                            self.cursor = id;
+                        }
+                        if more {
+                            return self.sync();
+                        }
+                    }
+                    Err(e) => {
+                        if self.status != "Offline · retrying" {
+                            eprintln!("Map sync: {e}");
+                        }
+                        self.status = "Offline · retrying";
+                    }
+                }
+                return Task::none();
+            }
+            Message::Tool(kind) => {
+                if self.editor.points.is_empty() {
+                    self.editor.kind = kind;
+                }
+                return Task::none();
+            }
+            Message::Click(v) => {
+                let feature = self.editor.click(v);
+                return self.publish(feature);
+            }
+            Message::Undo => {
+                self.editor.points.pop();
+                return Task::none();
+            }
+            Message::Cancel => {
+                self.editor = Editor::new(Kind::Pin);
+                self.send_failed = false;
+                return Task::none();
+            }
+            Message::Finish => {
+                let feature = self.editor.finish();
+                return self.publish(feature);
+            }
+            Message::Sent(kind, result) => {
+                self.pending -= 1;
+                if kind != Kind::Pin {
+                    self.editor.saving = false;
+                    if result.is_ok() {
+                        self.editor = Editor::new(Kind::Pin);
+                    }
+                }
+                if let Err(e) = result {
+                    eprintln!("Map upload: {e}");
+                    self.send_failed = true;
+                }
+                return self.sync();
+            }
+            Message::Loaded(key, handle) => {
+                if self.loading.remove(&key) && self.map.tiles().any(|(k, _)| k == key) {
+                    if let Some(image) = handle {
+                        self.tiles.insert(key, image);
+                    } else {
+                        self.failed.insert(key);
+                    }
+                }
+                return self.load_tiles();
+            }
+            Message::RetryTiles => self.failed.clear(),
+            Message::Resize(size) => self.map.size = map_size(size),
+            Message::Zoom(step, anchor) => self.map.zoom(step, anchor),
+            Message::Pan(delta) => self.map.pan(delta),
+            Message::Select(index) => {
+                self.selected = index;
+                self.map.center(self.features[index].anchor());
+            }
+        }
+        let visible: HashSet<_> = self.map.tiles().map(|(key, _)| key).collect();
+        self.tiles.retain(|key, _| visible.contains(key));
+        self.failed.retain(|key| visible.contains(key));
+        self.load_tiles()
+    }
+
+    fn header(&self) -> Element<'_, Message> {
+        let status = if self.send_failed {
+            "Send failed"
+        } else if self.pending > 0 {
+            "Sending…"
+        } else {
+            self.status
+        };
+        let accent = if status == "Connected" {
+            color!(0x83_e2_be)
+        } else {
+            color!(0xff_ca_82)
+        };
+        let mut toolbar = row![
+            self.editor.tools(),
+            text(status).size(15).color(accent),
+            horizontal_space()
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        if self.network.cache_only {
+            toolbar = toolbar.push(
+                text(if self.failed.is_empty() {
+                    "Cache only"
+                } else {
+                    "Cache incomplete"
+                })
+                .size(14),
+            );
+        } else if !self.failed.is_empty() {
+            let label = if self.tiles.values().any(|t| t.stale) {
+                "Cached · retry"
+            } else {
+                "Retry tiles"
+            };
+            toolbar = toolbar.push(button(label).on_press(Message::RetryTiles));
+        } else if !self.loading.is_empty() {
+            toolbar = toolbar.push(text("Loading tiles…").size(14));
+        }
+        toolbar
+            .push(
+                button("−")
+                    .on_press_maybe((self.map.zoom > 2).then_some(Message::Zoom(-1, None)))
+                    .style(button::secondary),
+            )
+            .push(text(format!("Z{}", self.map.zoom)).size(14))
+            .push(
+                button("+")
+                    .on_press_maybe((self.map.zoom < 19).then_some(Message::Zoom(1, None)))
+                    .style(button::secondary),
+            )
+            .padding([0, 16])
+            .height(HEADER)
+            .into()
+    }
+
+    fn view(&self) -> Element<'_, Message> {
+        let surface = stack![
+            Space::new(Fill, Fill),
+            canvas(map::Base(self)).width(Fill).height(Fill),
+            canvas(self).width(Fill).height(Fill)
+        ];
+        let mut footer = row![]
+            .spacing(10)
+            .padding([0, 16])
+            .height(FOOTER)
+            .align_y(Alignment::Center);
+        if self.editor.kind != Kind::Pin {
+            footer = footer.push(self.editor.controls());
+        } else if let Some(feature) = self.features.get(self.selected) {
+            let pin = feature.anchor();
+            footer = footer
+                .push(
+                    button("‹")
+                        .on_press_maybe(self.selected.checked_sub(1).map(Message::Select))
+                        .style(button::secondary),
+                )
+                .push(
+                    text(format!(
+                        "{:?} {} / {}",
+                        feature.kind(),
+                        self.selected + 1,
+                        self.features.len()
+                    ))
+                    .size(15),
+                )
+                .push(
+                    button("›")
+                        .on_press_maybe(
+                            (self.selected + 1 < self.features.len())
+                                .then_some(Message::Select(self.selected + 1)),
+                        )
+                        .style(button::secondary),
+                )
+                .push(
+                    button(text(format!("{:.6}, {:.6}", pin.lat, pin.lon)).size(15))
+                        .on_press(Message::Select(self.selected))
+                        .style(button::text),
+                );
+        } else {
+            footer = footer
+                .push(text("Click to drop a pin   ·   Drag to pan   ·   Scroll to zoom").size(15));
+        }
+        footer = footer
+            .push(horizontal_space())
+            .push(text("© OpenStreetMap contributors").size(14));
+        container(column![self.header(), surface, footer]).into()
+    }
+}

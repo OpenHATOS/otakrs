@@ -1,5 +1,13 @@
 [advisories]
 yanked = "deny"
+# Iced 0.13 is the last release compatible with the workspace MSRV.
+# Revisit these maintenance-only notices when updating Iced.
+ignore = [
+    { id = "RUSTSEC-2024-0384", reason = "instant via iced_futures wasm-timer, not used on native targets" },
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils via iced_futures wasm-timer, not used on native targets" },
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz via Iced text rendering, only local system fonts" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser via Iced text rendering, only local system fonts" },
+]
 
 [licenses]
 allow = [
@@ -11,6 +19,27 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
+
+# Iced clipboard support, shader parser, cache paths and TLS root certificates.
+[[licenses.exceptions]]
+crate = "clipboard-win"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+crate = "error-code"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+crate = "hexf-parse"
+allow = ["CC0-1.0"]
+
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
 
 [bans]
 multiple-versions = "warn"

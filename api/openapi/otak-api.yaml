@@ -33,6 +33,8 @@ tags:
     description: Who the caller is, and logout.
   - name: Onboarding
     description: Getting EUDs (ATAK, iTAK, WinTAK, otakrs apps) enrolled and connected.
+  - name: Pins
+    description: Persistent shared pins, lines and polygons.
   - name: Meta
     description: Server discovery.
 security:
@@ -40,6 +42,107 @@ security:
   - accessTokenCookie: []
 
 paths:
+  /otak/api/v1/features:
+    description: |
+      Shared map archive. Same authentication, cursor and spot points as /otak/api/v1/pins.
+      Both routes use the same event IDs. The pins route only lists and accepts spot points.
+      Drawing events use CoT 2.0 type u-d-f, how h-e, UUID uid, UTC time/start/stale,
+      one WGS84 point and one detail with ordered <link point="lat,lon"/> vertices.
+      Coordinates must be within ±85.0511287798066 latitude and ±180 longitude.
+      Lines have 2–96 vertices and different endpoints. Polygons have 3–96 vertices,
+      nonzero area and an additional link repeating the first vertex to close the ring.
+      Adjacent duplicate vertices are invalid. The GUI uses the first vertex as the point.
+      Profile reference: ATAK-CIV DrawingShape.getCotType and EditablePolyline.toCot.
+    servers:
+      - url: http://127.0.0.1:8090
+    get:
+      tags: [Pins]
+      operationId: listFeatures
+      summary: Read up to 256 archived map events in insertion order
+      security: [{ pinToken: [] }, {}]
+      parameters:
+        - name: after
+          in: query
+          description: Last received event ID, exclusive.
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+      responses:
+        '200': { $ref: '#/paths/~1otak~1api~1v1~1pins/get/responses/200' }
+        '400': { description: Invalid cursor. }
+        '401': { description: Missing or incorrect shared token. }
+        '500': { description: Archive read failed. }
+    post:
+      tags: [Pins]
+      operationId: publishFeature
+      summary: Archive a pin, line or polygon
+      security: [{ pinToken: [] }, {}]
+      requestBody:
+        $ref: '#/paths/~1otak~1api~1v1~1pins/post/requestBody'
+      responses:
+        '201': { description: Map event committed. }
+        '204': { description: Identical event already committed. }
+        '400': { description: Invalid map event or geometry. }
+        '401': { description: Missing or incorrect shared token. }
+        '409': { description: UID already used for a different event. }
+        '413': { description: Event exceeds 8192 bytes. }
+        '415': { description: Expected application/xml. }
+        '500': { description: Archive write failed. }
+  /otak/api/v1/pins:
+    description: |
+      Standalone map API. Default http://127.0.0.1:8090. Use a private network
+      or TLS proxy for remote access. A shared bearer token is required unless
+      the server listens only on loopback and has no token configured.
+      Each pin is a UTF-8 CoT XML 2.0 spot map event (b-m-p-s-p-i, h-e)
+      with a UUID uid, UTC time/start/stale, and one WGS84 point in the
+      Web Mercator range (±85.0511287798066 latitude, ±180 longitude).
+      The archive retains events beyond their CoT stale time.
+    servers:
+      - url: http://127.0.0.1:8090
+    get:
+      tags: [Pins]
+      operationId: listPins
+      summary: Read up to 256 archived pins in insertion order
+      security: [{ pinToken: [] }, {}]
+      parameters:
+        - name: after
+          in: query
+          description: Last received id, exclusive. Omit to start from the beginning.
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Ordered events. An empty array means the client is up to date.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 256
+                items:
+                  type: object
+                  required: [id, xml]
+                  properties:
+                    id: { type: integer, format: int64 }
+                    xml: { type: string, description: Original CoT XML event. }
+        '400': { description: Invalid cursor. }
+        '401': { description: Missing or incorrect shared token. }
+        '500': { description: Archive read failed. }
+    post:
+      tags: [Pins]
+      operationId: publishPin
+      summary: Archive a spot map event
+      security: [{ pinToken: [] }, {}]
+      requestBody:
+        required: true
+        content:
+          application/xml:
+            schema: { type: string, maxLength: 8192 }
+      responses:
+        '201': { description: Pin committed. }
+        '204': { description: Identical event already committed. }
+        '400': { description: Invalid pin event. }
+        '401': { description: Missing or incorrect shared token. }
+        '409': { description: UID already used for a different event. }
+        '413': { description: Event exceeds 8192 bytes. }
+        '415': { description: Expected application/xml. }
+        '500': { description: Archive write failed. }
   /oauth/token:
     post:
       tags: [OAuth]
@@ -229,6 +332,10 @@ paths:
 
 components:
   securitySchemes:
+    pinToken:
+      type: http
+      scheme: bearer
+      description: Shared token configured on the standalone map server.
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
     accessTokenCookie: { type: apiKey, in: cookie, name: access_token }
   responses:
