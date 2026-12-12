@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+mod cot_type;
+pub use cot_type::{Affiliation, CotType, Dimension};
 mod drawing;
 pub use drawing::{Drawing, Feature, Kind, Vertex};
 mod error;
@@ -11,6 +13,8 @@ pub use event::{
 };
 mod pin;
 pub use pin::Pin;
+#[cfg(feature = "proptest")]
+pub mod arb;
 mod time;
 pub use time::{CotTime, InvalidTime};
 mod xml;
