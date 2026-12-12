@@ -10,5 +10,14 @@ pub mod v1 {
 
 pub use v1::*;
 
+#[cfg(feature = "codec")]
+mod codec;
 mod convert;
+pub mod frame;
+#[cfg(feature = "codec")]
+pub use codec::TakCodec;
 pub use convert::{ConvertError, from_tak_message, to_tak_message};
+pub use frame::{
+    FrameError, MAX_FRAME_LEN, Payload, ProtocolVersion, StreamDecoder, mesh_decode, mesh_encode,
+    stream_encode,
+};
