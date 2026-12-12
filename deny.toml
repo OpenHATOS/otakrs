@@ -20,7 +20,7 @@ allow = [
     "Zlib",
 ]
 
-# Iced clipboard support, shader parser, cache paths and TLS root certificates.
+# Iced clipboard support, cache paths and TLS root certificates.
 [[licenses.exceptions]]
 crate = "clipboard-win"
 allow = ["BSL-1.0"]
@@ -28,10 +28,6 @@ allow = ["BSL-1.0"]
 [[licenses.exceptions]]
 crate = "error-code"
 allow = ["BSL-1.0"]
-
-[[licenses.exceptions]]
-crate = "hexf-parse"
-allow = ["CC0-1.0"]
 
 [[licenses.exceptions]]
 crate = "option-ext"

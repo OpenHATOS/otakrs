@@ -8,6 +8,11 @@ members = [
 ]
 resolver = "3"
 
+# Iced 0.13 locks the unused GPU backend (iced_glyphon -> lru 0.12)
+# even for software rendering. Drop this patch when upgrading past 0.13.
+[patch.crates-io]
+iced_renderer = { path = "crates/iced_renderer" }
+
 [workspace.package]
 edition = "2024"
 rust-version = "1.85"

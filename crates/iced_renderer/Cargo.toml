@@ -1,0 +1,15 @@
+[package]
+name = "iced_renderer"
+version = "0.13.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[features]
+tiny-skia = ["dep:iced_tiny_skia"]
+geometry = ["iced_graphics/geometry", "iced_tiny_skia?/geometry"]
+image = ["iced_tiny_skia?/image"]
+
+[dependencies]
+iced_graphics = "0.13"
+iced_tiny_skia = { version = "0.13", optional = true }
