@@ -45,6 +45,18 @@ impl ChatLog {
             .find(|(name, _)| name == "senderCallsign")
             .map_or("unknown", |(_, value)| value.as_str())
             .to_owned();
+        let sender_uid = chat
+            .attrs
+            .iter()
+            .find(|(name, _)| name == "senderUid")
+            .map(|(_, value)| value.as_str())
+            .or_else(|| {
+                event
+                    .detail
+                    .get("link")
+                    .and_then(|link| attr(link, "uid"))
+                    .filter(|uid| !uid.is_empty())
+            });
         let text = event
             .detail
             .get("remarks")
@@ -56,7 +68,8 @@ impl ChatLog {
         if !mine {
             self.unread += 1;
             if chatroom != "All" {
-                *self.unread_rooms.entry(chatroom.to_owned()).or_default() += 1;
+                let peer = sender_uid.unwrap_or(&from);
+                *self.unread_rooms.entry(peer.to_owned()).or_default() += 1;
             }
         }
         self.entries.push(ChatEntry {
@@ -73,12 +86,12 @@ impl ChatLog {
     }
 
     /// Append a message this client sent so relayed copies are ignored.
-    pub fn push_mine(&mut self, event: &Event, text: &str) {
+    pub fn push_mine(&mut self, event: &Event, room: &str, text: &str) {
         self.seen.insert(event.uid.clone());
         self.entries.push(ChatEntry {
             uid: event.uid.clone(),
             from: "OTAK-MAP".into(),
-            room: String::new(),
+            room: room.to_owned(),
             text: text.chars().take(Self::MAX_TEXT).collect(),
             mine: true,
         });
@@ -112,6 +125,14 @@ impl ChatLog {
     }
 }
 
+fn attr<'a>(element: &'a otak_cot::Element, name: &str) -> Option<&'a str> {
+    element
+        .attrs
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
 /// Strip the small set of entities the remarks element may carry.
 fn plain_text(inner: &str) -> String {
     let mut text = inner
@@ -132,7 +153,7 @@ mod tests {
 
     fn inbound(uid: &str, room: &str, from: &str, text: &str) -> Event {
         let now = otak_cot::CotTime::from_unix_ms(1_000).unwrap();
-        let mut message = otak_cot::geochat::message(room, from, text, now);
+        let mut message = otak_cot::geochat::message(room, from, from, text, now);
         message.uid = uid.into();
         message
     }
@@ -154,10 +175,12 @@ mod tests {
             "otak-map-gui"
         ));
         assert_eq!(log.unread, 2);
-        assert_eq!(log.unread_for("otak-map-gui"), 1);
+        assert_eq!(log.unread_for("PEER"), 1);
         log.clear_unread_for("otak-map-gui");
+        assert_eq!(log.unread_for("PEER"), 1);
+        log.clear_unread_for("PEER");
         assert_eq!(log.unread, 1);
-        assert_eq!(log.unread_for("otak-map-gui"), 0);
+        assert_eq!(log.unread_for("PEER"), 0);
         assert_eq!(log.entries[0].text, "hello & hi");
         assert_eq!(log.recent(1).len(), 1);
     }

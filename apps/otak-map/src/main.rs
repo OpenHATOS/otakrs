@@ -371,8 +371,8 @@ impl App {
             .clone()
             .unwrap_or_else(|| "All".to_owned());
         let now = otak_cot::CotTime::now().unwrap_or(otak_cot::CotTime::UNIX_EPOCH);
-        let event = otak_cot::geochat::message(&target, "OTAK-MAP", &text, now);
-        self.chat.push_mine(&event, &text);
+        let event = otak_cot::geochat::message(&target, "OTAK-MAP", "otak-map-gui", &text, now);
+        self.chat.push_mine(&event, &target, &text);
         self.chat_input.clear();
         self.chat.clear_unread();
         Task::perform(live::send_event(event), Message::ChatSent)

@@ -69,6 +69,9 @@ enum Command {
         /// Callsign shown to recipients.
         #[arg(long, default_value = "OTAK")]
         sender: String,
+        /// Sender UID used for direct-message attribution.
+        #[arg(long, default_value = "otak-cli")]
+        sender_uid: String,
         /// Name expected in the server certificate (defaults to the address host).
         #[arg(long)]
         server_name: Option<String>,
@@ -171,12 +174,27 @@ async fn run(command: Command) -> Result<(), String> {
             text,
             room,
             sender,
+            sender_uid,
             server_name,
             ca,
             cert,
             key,
             watch,
-        } => chat(to, text, room, sender, server_name, ca, cert, key, watch).await,
+        } => {
+            chat(
+                to,
+                text,
+                room,
+                sender,
+                sender_uid,
+                server_name,
+                ca,
+                cert,
+                key,
+                watch,
+            )
+            .await
+        }
         Command::Listen {
             bind,
             cert,
@@ -223,6 +241,7 @@ async fn chat(
     text: String,
     room: String,
     sender: String,
+    sender_uid: String,
     server_name: Option<String>,
     ca: Option<PathBuf>,
     cert: Option<PathBuf>,
@@ -234,7 +253,7 @@ async fn chat(
         tls: tls(server_name, ca, cert, key),
     };
     let now = CotTime::now().map_err(|error| error.to_string())?;
-    let event = otak_cot::geochat::message(&room, &sender, &text, now);
+    let event = otak_cot::geochat::message(&room, &sender, &sender_uid, &text, now);
     let mut connection = otak_net::connect(&config)
         .await
         .map_err(|error| error.to_string())?;

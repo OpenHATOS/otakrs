@@ -190,7 +190,8 @@ mod tests {
             return;
         }
         let now = otak_cot::CotTime::now().expect("time");
-        let event = otak_cot::geochat::message("All", "OTAK-MAP", "gui send test", now);
+        let event =
+            otak_cot::geochat::message("All", "OTAK-MAP", "otak-map-gui", "gui send test", now);
         send_event(event).await.expect("chat send");
     }
 

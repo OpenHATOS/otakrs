@@ -10,7 +10,7 @@ use crate::{CotTime, Detail, Element, Event, Point};
 ///
 /// Panics only if the synthetic chat point fails validation, which cannot happen.
 #[must_use]
-pub fn message(chatroom: &str, sender: &str, text: &str, now: CotTime) -> Event {
+pub fn message(chatroom: &str, sender: &str, sender_uid: &str, text: &str, now: CotTime) -> Event {
     let uid = format!(
         "GeoChat.{sender}.{chatroom}.{}.{}",
         now.unix_ms(),
@@ -38,13 +38,14 @@ pub fn message(chatroom: &str, sender: &str, text: &str, now: CotTime) -> Event 
                     ("chatroom".into(), chatroom.to_owned()),
                     ("id".into(), chatroom.to_owned()),
                     ("senderCallsign".into(), sender.to_owned()),
+                    ("senderUid".into(), sender_uid.to_owned()),
                 ],
                 inner_xml: format!("<chatroom name=\"{chatroom}\" uid=\"{chatroom}\"/>"),
             },
             Element {
                 name: "link".into(),
                 attrs: vec![
-                    ("uid".into(), chatroom.to_owned()),
+                    ("uid".into(), sender_uid.to_owned()),
                     ("type".into(), "a-f-G-U-C".into()),
                     ("relation".into(), "p-p".into()),
                 ],
@@ -72,6 +73,7 @@ mod tests {
         let event = message(
             "otak-map-gui",
             "OTAK-MAP",
+            "otak-map-gui",
             "ping",
             CotTime::from_unix_ms(5).unwrap(),
         );
@@ -79,6 +81,7 @@ mod tests {
         assert!(xml.contains(r#"type="b-t-f""#));
         assert!(xml.contains(r#"chatroom="otak-map-gui""#));
         assert!(xml.contains(r#"senderCallsign="OTAK-MAP""#));
+        assert!(xml.contains(r#"senderUid="otak-map-gui""#));
         assert!(xml.contains("<remarks"));
         assert!(xml.contains(">ping<"));
     }
