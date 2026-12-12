@@ -63,6 +63,39 @@ pub struct Detail {
     pub elements: Vec<Element>,
 }
 
+impl Element {
+    /// Serialize this element with escaped attribute values.
+    #[must_use]
+    pub fn to_xml(&self) -> String {
+        let mut out = String::with_capacity(self.inner_xml.len() + 32);
+        out.push('<');
+        out.push_str(&self.name);
+        for (name, value) in &self.attrs {
+            crate::xml::push_attr(&mut out, name, value);
+        }
+        if self.inner_xml.is_empty() {
+            out.push_str("/>");
+        } else {
+            out.push('>');
+            out.push_str(&self.inner_xml);
+            out.push_str("</");
+            out.push_str(&self.name);
+            out.push('>');
+        }
+        out
+    }
+}
+
+/// Order used when typed fields return to XML.
+pub const TYPED_ELEMENTS: [&str; 6] = [
+    "contact",
+    "__group",
+    "precisionlocation",
+    "status",
+    "takv",
+    "track",
+];
+
 impl Detail {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Element> {
@@ -201,6 +234,33 @@ pub struct EventBuilder {
 }
 
 impl Event {
+    /// Copy whose typed detail elements come first, in schema order.
+    #[must_use]
+    pub fn semantic(&self) -> Self {
+        let mut event = self.clone();
+        let mut ordered: Vec<Element> = Vec::with_capacity(event.detail.elements.len());
+        for name in TYPED_ELEMENTS {
+            ordered.extend(
+                event
+                    .detail
+                    .elements
+                    .iter()
+                    .filter(|element| element.name == name)
+                    .cloned(),
+            );
+        }
+        ordered.extend(
+            event
+                .detail
+                .elements
+                .iter()
+                .filter(|element| !TYPED_ELEMENTS.contains(&element.name.as_str()))
+                .cloned(),
+        );
+        event.detail.elements = ordered;
+        event
+    }
+
     #[must_use]
     pub fn builder(uid: &str, cot_type: &str) -> EventBuilder {
         let time = CotTime::UNIX_EPOCH;

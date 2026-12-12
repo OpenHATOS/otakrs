@@ -8,8 +8,8 @@ mod error;
 pub use error::CotError;
 mod event;
 pub use event::{
-    Contact, Detail, Element, Event, EventBuilder, Group, Point, PrecisionLocation, Status, Takv,
-    Track, UNKNOWN, is_unknown,
+    Contact, Detail, Element, Event, EventBuilder, Group, Point, PrecisionLocation, Status,
+    TYPED_ELEMENTS, Takv, Track, UNKNOWN, is_unknown,
 };
 mod pin;
 pub use pin::Pin;

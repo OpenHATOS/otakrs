@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 796460145be98922455fcd547a8592b9986f736e41060e4d8bf9d778dcf8cb63 # shrinks to mut event = Event { version: "2.0", uid: "_", cot_type: "a-hF", how: "a", time: CotTime(0), start: CotTime(0), stale: CotTime(-1), access: Some("Undefined"), qos: None, opex: None, caveat: None, releaseable_to: None, point: Point { lat: 0.0, lon: 0.0, hae: 0.0, ce: 0.0, le: 0.0 }, detail: Detail { elements: [] } }

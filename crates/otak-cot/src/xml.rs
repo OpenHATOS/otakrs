@@ -86,20 +86,7 @@ impl Event {
         }
         out.push_str("/><detail>");
         for element in &self.detail.elements {
-            out.push('<');
-            out.push_str(&element.name);
-            for (name, value) in &element.attrs {
-                push_attr(&mut out, name, value);
-            }
-            if element.inner_xml.is_empty() {
-                out.push_str("/>");
-            } else {
-                out.push('>');
-                out.push_str(&element.inner_xml);
-                out.push_str("</");
-                out.push_str(&element.name);
-                out.push('>');
-            }
+            out.push_str(&element.to_xml());
         }
         out.push_str("</detail></event>");
         out
@@ -181,6 +168,31 @@ fn parse_point(element: &BytesStart<'_>) -> Result<Point, CotError> {
     })
 }
 
+impl Detail {
+    /// Parse the children of `<detail>`, as carried by protobuf `xmlDetail`.
+    ///
+    /// # Errors
+    /// Returns [`CotError`] for malformed or oversized input.
+    pub fn from_inner_xml(inner: &str) -> Result<Self, CotError> {
+        if inner.len() > MAX_EVENT_LEN {
+            return Err(CotError::TooLarge);
+        }
+        let wrapped = format!("<detail>{inner}</detail>");
+        let mut reader = Reader::from_str(&wrapped);
+        match reader
+            .read_event_into(&mut Vec::new())
+            .map_err(|err| xml_error(&err))?
+        {
+            XmlEvent::Start(element) if element.local_name().as_ref() == b"detail" => {
+                parse_detail(&mut reader, &wrapped)
+            }
+            _ => Err(CotError::Xml(
+                "xmlDetail does not start with <detail>".into(),
+            )),
+        }
+    }
+}
+
 fn parse_detail(reader: &mut Reader<&[u8]>, source: &str) -> Result<Detail, CotError> {
     let mut elements = Vec::new();
     let mut buf = Vec::new();
@@ -253,7 +265,7 @@ fn decode_name(element: &BytesStart<'_>) -> Result<String, CotError> {
         .map_err(|err| CotError::Xml(err.to_string()))
 }
 
-fn push_attr(out: &mut String, name: &str, value: &str) {
+pub(crate) fn push_attr(out: &mut String, name: &str, value: &str) {
     out.push(' ');
     out.push_str(name);
     out.push_str("=\"");
