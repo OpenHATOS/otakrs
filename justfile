@@ -13,8 +13,7 @@ lint:
     cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
 test:
-    # Permit an empty suite until the M0 scaffold gains its first tests.
-    cargo nextest run --locked --workspace --all-features --no-tests=warn
+    cargo nextest run --locked --workspace --all-features
     cargo test --locked --workspace --all-features --doc
 
 docs:

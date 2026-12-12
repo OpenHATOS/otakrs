@@ -1,4 +1,5 @@
-use jiff::{Timestamp, civil::DateTime};
+use crate::CotTime;
+use jiff::Timestamp;
 use uuid::Uuid;
 
 /// Geographic fields of an archived `CoT` spot map point. Keep the original XML for relay.
@@ -35,11 +36,7 @@ impl Pin {
             return None;
         }
         for key in ["time", "start", "stale"] {
-            let stamp = event.attribute(key)?;
-            let utc = stamp
-                .strip_suffix('Z')
-                .or_else(|| stamp.strip_suffix("+00:00"))?;
-            utc.parse::<DateTime>().ok()?;
+            event.attribute(key)?.parse::<CotTime>().ok()?;
         }
         let mut points = event.children().filter(|node| node.has_tag_name("point"));
         let point = points.next()?;
