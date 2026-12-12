@@ -1,0 +1,25 @@
+[package]
+name = "otak-net"
+description = "Tokio transport for TAK CoT streams and mesh"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+otak-cot = { version = "0.1", path = "../otak-cot" }
+otak-proto = { version = "0.1", path = "../otak-proto", features = ["codec"] }
+rustls-pki-types = { version = "1.16", features = ["std"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

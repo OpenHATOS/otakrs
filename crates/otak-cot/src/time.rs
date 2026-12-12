@@ -32,6 +32,18 @@ impl CotTime {
         }
     }
 
+    /// Current UTC time. Wasm callers pass their own time instead.
+    ///
+    /// # Errors
+    /// Returns an error if the clock is before the epoch or out of range.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn now() -> Result<Self, InvalidTime> {
+        let elapsed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| InvalidTime)?;
+        Self::from_unix_ms(i64::try_from(elapsed.as_millis()).map_err(|_| InvalidTime)?)
+    }
+
     #[must_use]
     pub const fn unix_ms(self) -> i64 {
         self.0
