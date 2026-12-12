@@ -106,6 +106,28 @@ impl Connection {
         }
     }
 
+    /// Consume control traffic until v1 is active or `timeout` elapses.
+    ///
+    /// Application payloads received during the exchange are discarded.
+    ///
+    /// # Errors
+    /// Returns an I/O or framing error.
+    pub async fn handshake(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> Result<ProtocolVersion, NetError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        while self.version == ProtocolVersion::V0 {
+            match tokio::time::timeout_at(deadline, self.next()).await {
+                Err(_) => break,
+                Ok(result) => {
+                    result?;
+                }
+            }
+        }
+        Ok(self.version)
+    }
+
     /// Send a keepalive ping in the negotiated version.
     ///
     /// # Errors
