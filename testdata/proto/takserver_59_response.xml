@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<event version="2.0" uid="2f40fded-c088-4ea7-857c-3621f39781cb" type="t-x-takp-r" time="2026-12-12T05:21:02.887Z" start="2026-12-12T05:21:02.887Z" stale="2026-12-12T05:22:02.887Z" how="m-g"><point lat="0.0" lon="0.0" hae="0.0" ce="999999" le="999999"/><detail><TakControl><TakResponse status="true"/></TakControl></detail></event>
