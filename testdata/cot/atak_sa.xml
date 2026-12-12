@@ -1,0 +1,11 @@
+<event version="2.0" uid="ANDROID-35482910482910" type="a-f-G-U-C"
+       time="2026-12-11T17:00:00.000Z" start="2026-12-11T17:00:00.000Z"
+       stale="2026-12-11T17:05:00.000Z" how="m-g">
+  <point lat="32.840695" lon="-83.632402" hae="105.4" ce="9.8" le="15.2"/>
+  <detail>
+    <contact callsign="ALPHA-1" endpoint="*:-1:stcp"/>
+    <__group name="Cyan" role="Team Lead"/>
+    <status battery="88"/>
+    <takv device="Pixel 8" platform="ATAK-CIV" os="14" version="5.5.1.8"/>
+  </detail>
+</event>

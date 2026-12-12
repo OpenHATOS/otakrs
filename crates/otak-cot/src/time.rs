@@ -20,6 +20,9 @@ impl fmt::Display for InvalidTime {
 impl std::error::Error for InvalidTime {}
 
 impl CotTime {
+    /// 1970-01-01T00:00:00.000Z.
+    pub const UNIX_EPOCH: Self = Self(0);
+
     /// # Errors
     /// Returns an error outside years 0000 through 9999.
     pub fn from_unix_ms(ms: i64) -> Result<Self, InvalidTime> {
