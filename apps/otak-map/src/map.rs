@@ -375,7 +375,7 @@ impl canvas::Program<Message> for App {
             {
                 continue;
             }
-            if self.live_selected.as_deref() == Some(unit.uid.as_str()) {
+            if self.conversation.as_deref() == Some(unit.uid.as_str()) {
                 frame.stroke(
                     &Path::circle(point, 9.),
                     canvas::Stroke::default()

@@ -9,6 +9,7 @@ pub struct ChatEntry {
     pub uid: String,
     pub from: String,
     pub room: String,
+    pub peer: Option<String>,
     pub text: String,
     pub mine: bool,
 }
@@ -76,6 +77,7 @@ impl ChatLog {
             uid: event.uid.clone(),
             from,
             room: chatroom.to_owned(),
+            peer: (chatroom != "All").then(|| sender_uid.unwrap_or("unknown").to_owned()),
             text: text.chars().take(Self::MAX_TEXT).collect(),
             mine,
         });
@@ -92,6 +94,7 @@ impl ChatLog {
             uid: event.uid.clone(),
             from: "OTAK-MAP".into(),
             room: room.to_owned(),
+            peer: (room != "All").then(|| room.to_owned()),
             text: text.chars().take(Self::MAX_TEXT).collect(),
             mine: true,
         });
@@ -118,10 +121,20 @@ impl ChatLog {
         }
     }
 
-    /// Latest lines for display.
-    pub fn recent(&self, count: usize) -> &[ChatEntry] {
-        let start = self.entries.len().saturating_sub(count);
-        &self.entries[start..]
+    /// Latest lines for one conversation: a peer room or `All` for broadcasts.
+    pub fn recent_for(&self, room: Option<&str>, count: usize) -> Vec<&ChatEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| match room {
+                Some(uid) => entry.peer.as_deref() == Some(uid) || entry.room == "All",
+                None => entry.room == "All",
+            })
+            .rev()
+            .take(count)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
     }
 }
 
@@ -179,7 +192,7 @@ mod tests {
         assert_eq!(log.unread, 1);
         assert_eq!(log.unread_for("PEER"), 0);
         assert_eq!(log.entries[0].text, "hello & hi");
-        assert_eq!(log.recent(1).len(), 1);
+        assert_eq!(log.recent_for(None, 1).len(), 1);
     }
 
     #[test]
@@ -197,6 +210,38 @@ mod tests {
         let mut log = ChatLog::default();
         assert!(log.receive(&parsed, "otak-map-gui"));
         assert_eq!(log.entries[0].text, text);
+    }
+
+    #[test]
+    fn recent_for_keeps_conversations_separate() {
+        let mut log = ChatLog::default();
+        assert!(log.receive(
+            &inbound("r1", "otak-map-gui", "UNIT-A", "from a"),
+            "otak-map-gui"
+        ));
+        assert!(log.receive(
+            &inbound("r2", "otak-map-gui", "UNIT-B", "from b"),
+            "otak-map-gui"
+        ));
+        assert!(log.receive(&inbound("r3", "All", "UNIT-A", "broadcast"), "otak-map-gui"));
+        let a: Vec<&str> = log
+            .recent_for(Some("UNIT-A"), 8)
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect();
+        let b: Vec<&str> = log
+            .recent_for(Some("UNIT-B"), 8)
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect();
+        let all: Vec<&str> = log
+            .recent_for(None, 8)
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(a, ["from a", "broadcast"]);
+        assert_eq!(b, ["from b", "broadcast"]);
+        assert_eq!(all, ["broadcast"]);
     }
 
     #[test]

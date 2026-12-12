@@ -88,8 +88,8 @@ struct App {
     send_failed: bool,
     live: LiveFeed,
     chat: ChatLog,
-    chat_input: String,
-    live_selected: Option<String>,
+    conversation: Option<String>,
+    drafts: HashMap<String, String>,
     chat_error: Option<String>,
     overlay: Overlay,
 }
@@ -99,6 +99,17 @@ enum Overlay {
     None,
     Chat,
     Contacts,
+}
+
+fn draft_key(conversation: Option<&str>) -> String {
+    conversation.unwrap_or_default().to_owned()
+}
+
+fn chat_target(conversation: Option<&str>, live: &LiveFeed) -> String {
+    conversation
+        .filter(|uid| live.units.contains_key(*uid))
+        .unwrap_or("All")
+        .to_owned()
 }
 
 fn contact_label(callsign: &str, uid: &str, duplicate: bool, unread: usize) -> String {
@@ -143,8 +154,8 @@ impl App {
             send_failed: false,
             live: LiveFeed::default(),
             chat: ChatLog::default(),
-            chat_input: String::new(),
-            live_selected: None,
+            conversation: None,
+            drafts: HashMap::new(),
             chat_error: None,
             overlay: Overlay::None,
         };
@@ -220,6 +231,11 @@ impl App {
         match msg {
             Message::Sync => {
                 self.live.prune(jiff::Timestamp::now().as_millisecond());
+                if let Some(uid) = &self.conversation {
+                    if !self.live.units.contains_key(uid) {
+                        self.conversation = None;
+                    }
+                }
                 return self.sync();
             }
             Message::Live(event) => {
@@ -238,7 +254,7 @@ impl App {
                 if let Some(uid) = &uid {
                     self.chat.clear_unread_for(uid);
                 }
-                self.live_selected = uid;
+                self.conversation = uid;
                 return Task::none();
             }
             Message::ToggleContacts => {
@@ -261,8 +277,11 @@ impl App {
                 return Task::none();
             }
             Message::ChatInput(value) => {
-                self.chat_input = value;
-                self.chat.clear_unread();
+                self.drafts
+                    .insert(draft_key(self.conversation.as_deref()), value);
+                if let Some(uid) = &self.conversation {
+                    self.chat.clear_unread_for(uid);
+                }
                 return Task::none();
             }
             Message::SendChat => return self.send_chat(),
@@ -362,19 +381,23 @@ impl App {
     }
 
     fn send_chat(&mut self) -> Task<Message> {
-        let text = self.chat_input.trim().to_owned();
+        let key = draft_key(self.conversation.as_deref());
+        let text = self
+            .drafts
+            .get(&key)
+            .map(|draft| draft.trim().to_owned())
+            .unwrap_or_default();
         if text.is_empty() {
             return Task::none();
         }
-        let target = self
-            .live_selected
-            .clone()
-            .unwrap_or_else(|| "All".to_owned());
+        let target = chat_target(self.conversation.as_deref(), &self.live);
         let now = otak_cot::CotTime::now().unwrap_or(otak_cot::CotTime::UNIX_EPOCH);
         let event = otak_cot::geochat::message(&target, "OTAK-MAP", "otak-map-gui", &text, now);
         self.chat.push_mine(&event, &target, &text);
-        self.chat_input.clear();
-        self.chat.clear_unread();
+        self.drafts.insert(key, String::new());
+        if target != "All" {
+            self.chat.clear_unread_for(&target);
+        }
         Task::perform(live::send_event(event), Message::ChatSent)
     }
 
@@ -431,15 +454,16 @@ impl App {
         if self.overlay == Overlay::Contacts {
             return self.contacts_panel();
         }
-        if self.overlay != Overlay::Chat && self.live_selected.is_none() {
+        if self.overlay != Overlay::Chat {
             return Space::new(0, 0).into();
         }
         let unit = self
-            .live_selected
+            .conversation
             .as_ref()
             .and_then(|uid| self.live.units.get(uid));
         let mut lines = column![].spacing(4);
-        for entry in self.chat.recent(8) {
+        let room = unit.map(|unit| unit.uid.as_str());
+        for entry in self.chat.recent_for(room, 8) {
             let prefix = if entry.mine {
                 "me"
             } else {
@@ -483,11 +507,19 @@ impl App {
         }
         panel = panel.push(
             row![
-                text_input("Message…", &self.chat_input)
-                    .on_input(Message::ChatInput)
-                    .on_submit(Message::SendChat),
+                text_input(
+                    "Message…",
+                    self.drafts
+                        .get(&draft_key(self.conversation.as_deref()))
+                        .map_or("", String::as_str)
+                )
+                .on_input(Message::ChatInput)
+                .on_submit(Message::SendChat),
                 button("Send").on_press_maybe(
-                    (!self.chat_input.trim().is_empty()).then_some(Message::SendChat)
+                    self.drafts
+                        .get(&draft_key(self.conversation.as_deref()))
+                        .is_some_and(|draft| !draft.trim().is_empty())
+                        .then_some(Message::SendChat)
                 ),
             ]
             .spacing(6),
@@ -643,7 +675,30 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::contact_label;
+    use super::{LiveFeed, chat_target, contact_label, draft_key};
+
+    #[test]
+    fn conversation_target_falls_back_when_peer_is_gone() {
+        let mut live = LiveFeed::default();
+        let now = otak_cot::CotTime::from_unix_ms(1).unwrap();
+        let event = otak_cot::Event::builder("UNIT-A", "a-f-G-U-C")
+            .time(now)
+            .point(otak_cot::Point {
+                lat: 1.,
+                lon: 2.,
+                hae: 0.,
+                ce: 0.,
+                le: 0.,
+            })
+            .build()
+            .unwrap();
+        live.apply(&event);
+        assert_eq!(chat_target(Some("UNIT-A"), &live), "UNIT-A");
+        assert_eq!(chat_target(Some("UNIT-B"), &live), "All");
+        assert_eq!(chat_target(None, &live), "All");
+        assert_eq!(draft_key(Some("UNIT-A")), "UNIT-A");
+        assert_ne!(draft_key(Some("UNIT-A")), draft_key(Some("UNIT-B")));
+    }
 
     #[test]
     fn contact_label_shows_uid_suffix_and_unread() {
