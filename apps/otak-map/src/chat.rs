@@ -161,10 +161,7 @@ mod tests {
     #[test]
     fn receives_broadcast_and_direct_messages_once() {
         let mut log = ChatLog::default();
-        assert!(log.receive(
-            &inbound("c1", "All", "PEER", "hello &amp; hi"),
-            "otak-map-gui"
-        ));
+        assert!(log.receive(&inbound("c1", "All", "PEER", "hello & hi"), "otak-map-gui"));
         assert!(!log.receive(&inbound("c1", "All", "PEER", "hello"), "otak-map-gui"));
         assert!(log.receive(
             &inbound("c2", "otak-map-gui", "PEER", "direct"),
@@ -183,6 +180,23 @@ mod tests {
         assert_eq!(log.unread_for("PEER"), 0);
         assert_eq!(log.entries[0].text, "hello & hi");
         assert_eq!(log.recent(1).len(), 1);
+    }
+
+    #[test]
+    fn receives_serialized_punctuation_and_unicode() {
+        let text = "A & B <tag> café 日本語";
+        let event = otak_cot::geochat::message(
+            "All",
+            "UNIT-A",
+            "UNIT-A",
+            text,
+            otak_cot::CotTime::from_unix_ms(9).unwrap(),
+        );
+        let xml = event.to_xml();
+        let parsed = otak_cot::Event::from_xml(&xml).expect("valid XML");
+        let mut log = ChatLog::default();
+        assert!(log.receive(&parsed, "otak-map-gui"));
+        assert_eq!(log.entries[0].text, text);
     }
 
     #[test]

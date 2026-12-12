@@ -40,7 +40,11 @@ pub fn message(chatroom: &str, sender: &str, sender_uid: &str, text: &str, now: 
                     ("senderCallsign".into(), sender.to_owned()),
                     ("senderUid".into(), sender_uid.to_owned()),
                 ],
-                inner_xml: format!("<chatroom name=\"{chatroom}\" uid=\"{chatroom}\"/>"),
+                inner_xml: format!(
+                    "<chatroom name=\"{}\" uid=\"{}\"/>",
+                    escape_attr(chatroom),
+                    escape_attr(chatroom)
+                ),
             },
             Element {
                 name: "link".into(),
@@ -57,11 +61,21 @@ pub fn message(chatroom: &str, sender: &str, sender_uid: &str, text: &str, now: 
                     ("source".into(), sender.to_owned()),
                     ("time".into(), now.to_string()),
                 ],
-                inner_xml: text.to_owned(),
+                inner_xml: escape_text(text),
             },
         ],
     };
     event
+}
+
+fn escape_text(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn escape_attr(value: &str) -> String {
+    escape_text(value).replace('"', "&quot;")
 }
 
 #[cfg(test)]
@@ -84,5 +98,44 @@ mod tests {
         assert!(xml.contains(r#"senderUid="otak-map-gui""#));
         assert!(xml.contains("<remarks"));
         assert!(xml.contains(">ping<"));
+    }
+
+    #[test]
+    fn round_trips_punctuation_and_unicode() {
+        let text = "A & B <tag> \"quoted\" café 日本語";
+        let event = message(
+            "All",
+            "OTAK-MAP",
+            "otak-map-gui",
+            text,
+            CotTime::from_unix_ms(7).unwrap(),
+        );
+        let xml = event.to_xml();
+        let parsed = Event::from_xml(&xml).expect("valid GeoChat XML");
+        assert_eq!(
+            parsed.detail.get("remarks").unwrap().inner_xml,
+            "A &amp; B &lt;tag&gt; \"quoted\" café 日本語"
+        );
+    }
+
+    #[test]
+    fn escapes_room_attribute() {
+        let event = message(
+            "A&B \"room\"",
+            "OTAK-MAP",
+            "otak-map-gui",
+            "hi",
+            CotTime::from_unix_ms(8).unwrap(),
+        );
+        let xml = event.to_xml();
+        let parsed = Event::from_xml(&xml).expect("valid room XML");
+        assert!(
+            parsed
+                .detail
+                .get("__chat")
+                .unwrap()
+                .inner_xml
+                .contains("name=\"A&amp;B &quot;room&quot;\"")
+        );
     }
 }
