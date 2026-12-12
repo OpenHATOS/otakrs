@@ -16,6 +16,7 @@ proptest = ["otak-cot/proptest", "dep:proptest"]
 otak-cot = { version = "0.1", path = "../otak-cot" }
 bytes = { version = "1", optional = true }
 prost = "0.14"
+quick-xml = "0.41"
 proptest = { version = "1", optional = true }
 tokio-util = { version = "0.7", optional = true, default-features = false, features = ["codec"] }
 

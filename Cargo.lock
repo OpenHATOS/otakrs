@@ -2175,6 +2175,7 @@ dependencies = [
  "prost",
  "prost-build",
  "protox",
+ "quick-xml",
  "tokio-util",
 ]
 
