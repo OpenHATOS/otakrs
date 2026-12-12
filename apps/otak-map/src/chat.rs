@@ -1,13 +1,14 @@
 //! `GeoChat` messages carried in `CoT` events.
 
 use otak_cot::Event;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// One chat line shown in the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatEntry {
     pub uid: String,
     pub from: String,
+    pub room: String,
     pub text: String,
     pub mine: bool,
 }
@@ -17,6 +18,7 @@ pub struct ChatEntry {
 pub struct ChatLog {
     pub entries: Vec<ChatEntry>,
     pub unread: usize,
+    unread_rooms: HashMap<String, usize>,
     seen: HashSet<String>,
 }
 
@@ -53,10 +55,14 @@ impl ChatLog {
         let mine = from == "OTAK-MAP";
         if !mine {
             self.unread += 1;
+            if chatroom != "All" {
+                *self.unread_rooms.entry(chatroom.to_owned()).or_default() += 1;
+            }
         }
         self.entries.push(ChatEntry {
             uid: event.uid.clone(),
             from,
+            room: chatroom.to_owned(),
             text: text.chars().take(Self::MAX_TEXT).collect(),
             mine,
         });
@@ -72,6 +78,7 @@ impl ChatLog {
         self.entries.push(ChatEntry {
             uid: event.uid.clone(),
             from: "OTAK-MAP".into(),
+            room: String::new(),
             text: text.chars().take(Self::MAX_TEXT).collect(),
             mine: true,
         });
@@ -82,6 +89,20 @@ impl ChatLog {
 
     pub fn clear_unread(&mut self) {
         self.unread = 0;
+        self.unread_rooms.clear();
+    }
+
+    /// Unread direct messages addressed to `uid`.
+    #[must_use]
+    pub fn unread_for(&self, uid: &str) -> usize {
+        self.unread_rooms.get(uid).copied().unwrap_or(0)
+    }
+
+    /// Clear unread direct messages addressed to `uid`.
+    pub fn clear_unread_for(&mut self, uid: &str) {
+        if let Some(count) = self.unread_rooms.remove(uid) {
+            self.unread = self.unread.saturating_sub(count);
+        }
     }
 
     /// Latest lines for display.
@@ -133,6 +154,10 @@ mod tests {
             "otak-map-gui"
         ));
         assert_eq!(log.unread, 2);
+        assert_eq!(log.unread_for("otak-map-gui"), 1);
+        log.clear_unread_for("otak-map-gui");
+        assert_eq!(log.unread, 1);
+        assert_eq!(log.unread_for("otak-map-gui"), 0);
         assert_eq!(log.entries[0].text, "hello & hi");
         assert_eq!(log.recent(1).len(), 1);
     }

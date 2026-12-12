@@ -17,6 +17,8 @@ pub struct LiveUnit {
     pub lat: f64,
     pub lon: f64,
     pub stale: i64,
+    pub group: Option<String>,
+    pub role: Option<String>,
 }
 
 /// Latest position per UID.
@@ -48,6 +50,14 @@ impl LiveFeed {
             lat: event.point.lat,
             lon: event.point.lon,
             stale: event.stale.unix_ms(),
+            group: event
+                .detail
+                .get("__group")
+                .and_then(|group| attr(group, "name")),
+            role: event
+                .detail
+                .get("__group")
+                .and_then(|group| attr(group, "role")),
         };
         let changed = self.units.get(&unit.uid) != Some(&unit);
         self.units.insert(unit.uid.clone(), unit);
@@ -60,6 +70,15 @@ impl LiveFeed {
         self.units.retain(|_, unit| unit.stale > now_ms);
         self.units.len() != before
     }
+}
+
+fn attr(element: &otak_cot::Element, name: &str) -> Option<String> {
+    element
+        .attrs
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.clone())
+        .filter(|value| !value.is_empty())
 }
 
 fn connection() -> Option<ConnectionConfig> {
@@ -192,11 +211,21 @@ mod tests {
             .unwrap();
         event.stale = CotTime::from_unix_ms(stale_ms).unwrap();
         event.detail = Detail {
-            elements: vec![Element {
-                name: "contact".into(),
-                attrs: vec![("callsign".into(), callsign.into())],
-                inner_xml: String::new(),
-            }],
+            elements: vec![
+                Element {
+                    name: "contact".into(),
+                    attrs: vec![("callsign".into(), callsign.into())],
+                    inner_xml: String::new(),
+                },
+                Element {
+                    name: "__group".into(),
+                    attrs: vec![
+                        ("name".into(), "Cyan".into()),
+                        ("role".into(), "Team Member".into()),
+                    ],
+                    inner_xml: String::new(),
+                },
+            ],
         };
         event
     }

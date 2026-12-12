@@ -69,6 +69,7 @@ enum Message {
     SendChat,
     ChatSent(Result<(), String>),
     ToggleChat,
+    ToggleContacts,
 }
 
 struct App {
@@ -90,7 +91,34 @@ struct App {
     chat_input: String,
     live_selected: Option<String>,
     chat_error: Option<String>,
-    chat_open: bool,
+    overlay: Overlay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    None,
+    Chat,
+    Contacts,
+}
+
+fn contact_label(callsign: &str, uid: &str, duplicate: bool, unread: usize) -> String {
+    let suffix: String = uid
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let mut label = if duplicate {
+        format!("{callsign} · {suffix}")
+    } else {
+        callsign.to_owned()
+    };
+    if unread > 0 {
+        label = format!("{label} ({unread})");
+    }
+    label
 }
 
 fn map_size(window: Size) -> Size {
@@ -118,7 +146,7 @@ impl App {
             chat_input: String::new(),
             live_selected: None,
             chat_error: None,
-            chat_open: false,
+            overlay: Overlay::None,
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -202,14 +230,32 @@ impl App {
                 return Task::none();
             }
             Message::SelectLive(uid) => {
-                self.chat_open = uid.is_some();
+                self.overlay = if uid.is_some() {
+                    Overlay::Chat
+                } else {
+                    Overlay::None
+                };
+                if let Some(uid) = &uid {
+                    self.chat.clear_unread_for(uid);
+                }
                 self.live_selected = uid;
-                self.chat.clear_unread();
+                return Task::none();
+            }
+            Message::ToggleContacts => {
+                self.overlay = if self.overlay == Overlay::Contacts {
+                    Overlay::None
+                } else {
+                    Overlay::Contacts
+                };
                 return Task::none();
             }
             Message::ToggleChat => {
-                self.chat_open = !self.chat_open;
-                if self.chat_open {
+                self.overlay = if self.overlay == Overlay::Chat {
+                    Overlay::None
+                } else {
+                    Overlay::Chat
+                };
+                if self.overlay == Overlay::Chat {
                     self.chat.clear_unread();
                 }
                 return Task::none();
@@ -332,8 +378,60 @@ impl App {
         Task::perform(live::send_event(event), Message::ChatSent)
     }
 
+    fn contacts_panel(&self) -> Element<'_, Message> {
+        let mut groups: std::collections::BTreeMap<&str, Vec<&live::LiveUnit>> =
+            std::collections::BTreeMap::new();
+        for unit in self.live.units.values() {
+            groups
+                .entry(unit.group.as_deref().unwrap_or("No group"))
+                .or_default()
+                .push(unit);
+        }
+        let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for unit in self.live.units.values() {
+            *counts.entry(unit.callsign.as_str()).or_default() += 1;
+        }
+        let mut list = column![].spacing(4);
+        for (name, mut units) in groups {
+            units.sort_by(|a, b| a.callsign.cmp(&b.callsign).then(a.uid.cmp(&b.uid)));
+            list = list.push(text(name).size(14).color(color!(0x9e_cb_ff)));
+            for unit in units {
+                let duplicate = counts.get(unit.callsign.as_str()).copied().unwrap_or(0) > 1;
+                let unread = self.chat.unread_for(&unit.uid);
+                let label = contact_label(&unit.callsign, &unit.uid, duplicate, unread);
+                list = list.push(
+                    button(text(label).size(14))
+                        .on_press(Message::SelectLive(Some(unit.uid.clone())))
+                        .style(button::text)
+                        .width(Fill),
+                );
+            }
+        }
+        container(
+            column![
+                row![
+                    text("Contacts").size(18),
+                    horizontal_space(),
+                    button("×")
+                        .on_press(Message::ToggleContacts)
+                        .style(button::text)
+                ]
+                .align_y(Alignment::Center),
+                iced::widget::scrollable(list),
+            ]
+            .spacing(6),
+        )
+        .width(320)
+        .padding(12)
+        .style(container::rounded_box)
+        .into()
+    }
+
     fn panel(&self) -> Element<'_, Message> {
-        if !self.chat_open && self.live_selected.is_none() {
+        if self.overlay == Overlay::Contacts {
+            return self.contacts_panel();
+        }
+        if self.overlay != Overlay::Chat && self.live_selected.is_none() {
             return Space::new(0, 0).into();
         }
         let unit = self
@@ -443,6 +541,7 @@ impl App {
             self.editor.tools(),
             text(status).size(15).color(accent),
             button(text(chat_label)).on_press(Message::ToggleChat),
+            button("Contacts").on_press(Message::ToggleContacts),
             horizontal_space()
         ]
         .spacing(10)
@@ -539,5 +638,23 @@ impl App {
             .push(horizontal_space())
             .push(text("© OpenStreetMap contributors").size(14));
         container(column![self.header(), surface, footer]).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contact_label;
+
+    #[test]
+    fn contact_label_shows_uid_suffix_and_unread() {
+        assert_eq!(contact_label("ALPHA-1", "unit-a", false, 0), "ALPHA-1");
+        assert_eq!(
+            contact_label("ALPHA-1", "unit-a", true, 0),
+            "ALPHA-1 · it-a"
+        );
+        assert_eq!(
+            contact_label("ALPHA-1", "unit-a", true, 2),
+            "ALPHA-1 · it-a (2)"
+        );
     }
 }
