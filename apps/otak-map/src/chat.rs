@@ -184,4 +184,25 @@ mod tests {
         assert_eq!(log.entries[0].text, "hello & hi");
         assert_eq!(log.recent(1).len(), 1);
     }
+
+    #[test]
+    fn direct_unread_follows_sender_only() {
+        let mut log = ChatLog::default();
+        assert!(log.receive(
+            &inbound("d1", "otak-map-gui", "UNIT-A", "a"),
+            "otak-map-gui"
+        ));
+        assert!(log.receive(
+            &inbound("d2", "otak-map-gui", "UNIT-B", "b"),
+            "otak-map-gui"
+        ));
+        assert!(log.receive(&inbound("d3", "All", "UNIT-A", "broadcast"), "otak-map-gui"));
+        assert_eq!(log.unread_for("UNIT-A"), 1);
+        assert_eq!(log.unread_for("UNIT-B"), 1);
+        assert_eq!(log.unread_for("All"), 0);
+        log.clear_unread_for("UNIT-B");
+        assert_eq!(log.unread_for("UNIT-A"), 1);
+        assert_eq!(log.unread_for("UNIT-B"), 0);
+        assert_eq!(log.unread, 2);
+    }
 }
