@@ -10,9 +10,10 @@ members = [
 ]
 resolver = "3"
 
-# Iced 0.13 locks the unused GPU backend (iced_glyphon -> lru 0.12)
-# even for software rendering. Drop this patch when upgrading past 0.13.
+# Iced 0.13 patches: drop the unused GPU backend, and keep damage grouping
+# total when a rectangle holds NaN (issue #174). Remove both on upgrade.
 [patch.crates-io]
+iced_graphics = { path = "crates/iced_graphics" }
 iced_renderer = { path = "crates/iced_renderer" }
 
 [workspace.package]

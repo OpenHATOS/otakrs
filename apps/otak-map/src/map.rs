@@ -351,6 +351,26 @@ impl canvas::Program<Message> for App {
                 frame.fill(&Path::circle(center, 4.), Color::WHITE);
             }
         }
+        for unit in self.live.units.values() {
+            let Some(point) = self
+                .map
+                .positions(Vertex {
+                    lat: unit.lat,
+                    lon: unit.lon,
+                })
+                .next()
+            else {
+                continue;
+            };
+            if !point.x.is_finite()
+                || !point.y.is_finite()
+                || point.y < 0.
+                || point.y > bounds.height
+            {
+                continue;
+            }
+            frame.fill(&Path::circle(point, 5.), iced::color!(0x3b_a3_ff));
+        }
         self.map.draw_path(
             &mut frame,
             &self.editor.points,

@@ -16,9 +16,10 @@ dirs = "6"
 iced = { version = "0.13.1", default-features = false, features = ["tiny-skia", "tokio", "canvas", "image-without-codecs"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
+otak-net = { version = "0.1", path = "../../crates/otak-net" }
 otak-pins = { version = "0.1", path = "../../crates/otak-pins" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 tempfile = "3"
-tokio = { version = "1", features = ["fs"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "time"] }
 uuid = { version = "1", features = ["v4"] }

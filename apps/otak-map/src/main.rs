@@ -1,4 +1,5 @@
 mod editor;
+mod live;
 mod map;
 mod network;
 
@@ -8,6 +9,7 @@ use iced::{
     widget::{Space, button, canvas, column, container, horizontal_space, row, stack, text},
     window,
 };
+use live::LiveFeed;
 use map::{Tile, Viewport};
 use network::{Network, TileImage};
 use otak_cot::{Feature, Kind, Vertex};
@@ -33,6 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .subscription(|_| {
             Subscription::batch([
                 iced::time::every(Duration::from_millis(800)).map(|_| Message::Sync),
+                iced::Subscription::run(live::feed),
                 window::resize_events().map(|(_, size)| Message::Resize(size)),
             ])
         })
@@ -56,6 +59,7 @@ enum Message {
     Resize(Size),
     Loaded(Tile, Option<TileImage>),
     RetryTiles,
+    Live(Box<otak_cot::Event>),
 }
 
 struct App {
@@ -72,6 +76,7 @@ struct App {
     pending: usize,
     status: &'static str,
     send_failed: bool,
+    live: LiveFeed,
 }
 
 fn map_size(window: Size) -> Size {
@@ -94,6 +99,7 @@ impl App {
             pending: 0,
             status: "Connecting",
             send_failed: false,
+            live: LiveFeed::default(),
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -164,7 +170,14 @@ impl App {
 
     fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
-            Message::Sync => return self.sync(),
+            Message::Sync => {
+                self.live.prune(jiff::Timestamp::now().as_millisecond());
+                return self.sync();
+            }
+            Message::Live(event) => {
+                self.live.apply(&event);
+                return Task::none();
+            }
             Message::Received(result) => {
                 self.reading = false;
                 match result {
@@ -252,14 +265,29 @@ impl App {
     }
 
     fn header(&self) -> Element<'_, Message> {
-        let status = if self.send_failed {
+        let base = if self.send_failed {
             "Send failed"
         } else if self.pending > 0 {
             "Sending…"
         } else {
             self.status
         };
-        let accent = if status == "Connected" {
+        let status = if self.live.units.is_empty() {
+            base.to_owned()
+        } else {
+            let callsigns: Vec<&str> = self
+                .live
+                .units
+                .values()
+                .map(|unit| unit.callsign.as_str())
+                .collect();
+            format!(
+                "{base} · {} live · {}",
+                self.live.units.len(),
+                callsigns.join(", ")
+            )
+        };
+        let accent = if status.starts_with("Connected") {
             color!(0x83_e2_be)
         } else {
             color!(0xff_ca_82)
