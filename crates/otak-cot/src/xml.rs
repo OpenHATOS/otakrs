@@ -251,6 +251,7 @@ fn attributes(start: &BytesStart<'_>) -> Result<Vec<(String, String)>, CotError>
             let attr = attr.map_err(|err| CotError::Xml(err.to_string()))?;
             let name = String::from_utf8(attr.key.local_name().as_ref().to_vec())
                 .map_err(|err| CotError::Xml(err.to_string()))?;
+            validate_name(&name)?;
             let value = attr
                 .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                 .map_err(|err| CotError::Xml(err.to_string()))?
@@ -261,8 +262,32 @@ fn attributes(start: &BytesStart<'_>) -> Result<Vec<(String, String)>, CotError>
 }
 
 fn decode_name(element: &BytesStart<'_>) -> Result<String, CotError> {
-    String::from_utf8(element.name().local_name().as_ref().to_vec())
-        .map_err(|err| CotError::Xml(err.to_string()))
+    let name = String::from_utf8(element.name().local_name().as_ref().to_vec())
+        .map_err(|err| CotError::Xml(err.to_string()))?;
+    validate_name(&name)?;
+    Ok(name)
+}
+
+/// Reject names that cannot be written back as XML.
+fn validate_name(name: &str) -> Result<(), CotError> {
+    let mut chars = name.chars();
+    let first = chars
+        .next()
+        .ok_or_else(|| CotError::Xml("empty XML name".into()))?;
+    let start_ok = first == '_' || first == ':' || first.is_ascii_alphabetic() || !first.is_ascii();
+    let rest_ok = chars.all(|ch| {
+        ch == '_'
+            || ch == ':'
+            || ch == '-'
+            || ch == '.'
+            || ch.is_ascii_alphanumeric()
+            || !ch.is_ascii()
+    });
+    if start_ok && rest_ok {
+        Ok(())
+    } else {
+        Err(CotError::Xml(format!("invalid XML name: {name:?}")))
+    }
 }
 
 pub(crate) fn push_attr(out: &mut String, name: &str, value: &str) {

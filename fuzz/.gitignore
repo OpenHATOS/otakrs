@@ -1,0 +1,10 @@
+artifacts/
+target/
+corpus/*/*
+!corpus/*/atak_sa.xml
+!corpus/*/plugin_detail.xml
+!corpus/*/v0
+!corpus/*/v1
+!corpus/*/one
+!corpus/*/fuzz_regression_invalid_name
+Cargo.lock

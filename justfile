@@ -33,4 +33,4 @@ deny:
     cargo deny --locked check
 
 maturity:
-    bessemer
+    bessemer --target-level 1 --fail-on error

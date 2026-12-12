@@ -1,0 +1,44 @@
+[package]
+name = "fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+otak-cot = { path = "../crates/otak-cot" }
+otak-proto = { path = "../crates/otak-proto" }
+
+[[bin]]
+name = "cot_xml"
+path = "fuzz_targets/cot_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh"
+path = "fuzz_targets/mesh.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream_v0"
+path = "fuzz_targets/stream_v0.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream_v1"
+path = "fuzz_targets/stream_v1.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

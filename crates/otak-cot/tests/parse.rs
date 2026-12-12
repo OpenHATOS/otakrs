@@ -92,3 +92,15 @@ fn accepts_bom_and_declaration() {
         }
     );
 }
+
+#[test]
+fn rejects_names_that_cannot_be_written_back() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/cot/atak_sa.xml"
+    );
+    let xml = std::fs::read_to_string(path)
+        .unwrap()
+        .replace("<contact ", "<contactpoint=\"*:-1:stcp\"/> <!--");
+    assert!(matches!(Event::from_xml(&xml), Err(CotError::Xml(_))));
+}

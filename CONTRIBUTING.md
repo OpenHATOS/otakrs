@@ -13,4 +13,4 @@ Use the Node version in `.node-version`. Run `just` to list checks and `just ci`
 
 Start with the [M0 plan](https://github.com/OpenHATOS/otakrs/wiki/Plan-M0-Core-Protocol). Use focused PRs and Conventional Commits. Public API and wire decisions follow the [RFC process](https://github.com/OpenHATOS/otakrs/wiki/RFC-Process). See [Interop Testing](https://github.com/OpenHATOS/otakrs/wiki/Interop-Testing) for fixture provenance and verification.
 
-Run `just maturity` with Bessemer `0.1.2` to reproduce the CI maturity report. Level 1 is the first target. The report is advisory during scaffolding.
+Run `just maturity` with Bessemer `0.1.2` to reproduce the CI maturity report. Level 1 is the enforced target; the CI job fails on error-severity findings.

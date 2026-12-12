@@ -1,4 +1,5 @@
 [package]
+description = "Shared map profile for CoT spot points"
 name = "otak-pins"
 version = "0.1.0"
 publish = false
