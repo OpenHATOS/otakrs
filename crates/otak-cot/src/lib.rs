@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod cot_type;
+pub mod geochat;
 pub use cot_type::{Affiliation, CotType, Dimension};
 mod drawing;
 pub use drawing::{Drawing, Feature, Kind, Vertex};

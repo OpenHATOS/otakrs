@@ -256,8 +256,14 @@ impl canvas::Program<Message> for App {
             canvas::Event::Mouse(ButtonReleased(Left)) if drag.start.take().is_some() => {
                 if drag.moving {
                     None
+                } else if let Some(point) = here {
+                    if let Some(uid) = live_at(self, point, bounds) {
+                        Some(Message::SelectLive(Some(uid)))
+                    } else {
+                        self.map.vertex(point).map(Message::Click)
+                    }
                 } else {
-                    here.and_then(|p| self.map.vertex(p)).map(Message::Click)
+                    None
                 }
             }
             canvas::Event::Mouse(WheelScrolled {
@@ -369,6 +375,14 @@ impl canvas::Program<Message> for App {
             {
                 continue;
             }
+            if self.live_selected.as_deref() == Some(unit.uid.as_str()) {
+                frame.stroke(
+                    &Path::circle(point, 9.),
+                    canvas::Stroke::default()
+                        .with_width(2.)
+                        .with_color(Color::WHITE),
+                );
+            }
             frame.fill(&Path::circle(point, 5.), iced::color!(0x3b_a3_ff));
         }
         self.map.draw_path(
@@ -380,6 +394,20 @@ impl canvas::Program<Message> for App {
         );
         vec![frame.into_geometry()]
     }
+}
+
+fn live_at(app: &App, point: Point, bounds: Rectangle) -> Option<String> {
+    app.live.units.values().find_map(|unit| {
+        let position = app
+            .map
+            .positions(Vertex {
+                lat: unit.lat,
+                lon: unit.lon,
+            })
+            .next()?;
+        (position.y >= 0. && position.y <= bounds.height && position.distance(point) <= 14.)
+            .then(|| unit.uid.clone())
+    })
 }
 
 #[cfg(test)]

@@ -1,12 +1,16 @@
+mod chat;
 mod editor;
 mod live;
 mod map;
 mod network;
 
+use chat::ChatLog;
 use editor::Editor;
 use iced::{
     Alignment, Element, Fill, Point, Size, Subscription, Task, Theme, Vector, color,
-    widget::{Space, button, canvas, column, container, horizontal_space, row, stack, text},
+    widget::{
+        Space, button, canvas, column, container, horizontal_space, row, stack, text, text_input,
+    },
     window,
 };
 use live::LiveFeed;
@@ -60,6 +64,11 @@ enum Message {
     Loaded(Tile, Option<TileImage>),
     RetryTiles,
     Live(Box<otak_cot::Event>),
+    SelectLive(Option<String>),
+    ChatInput(String),
+    SendChat,
+    ChatSent(Result<(), String>),
+    ToggleChat,
 }
 
 struct App {
@@ -77,6 +86,11 @@ struct App {
     status: &'static str,
     send_failed: bool,
     live: LiveFeed,
+    chat: ChatLog,
+    chat_input: String,
+    live_selected: Option<String>,
+    chat_error: Option<String>,
+    chat_open: bool,
 }
 
 fn map_size(window: Size) -> Size {
@@ -100,6 +114,11 @@ impl App {
             status: "Connecting",
             send_failed: false,
             live: LiveFeed::default(),
+            chat: ChatLog::default(),
+            chat_input: String::new(),
+            live_selected: None,
+            chat_error: None,
+            chat_open: false,
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -168,6 +187,7 @@ impl App {
         )
     }
 
+    #[expect(clippy::too_many_lines, reason = "one dispatch for all UI messages")]
     fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::Sync => {
@@ -176,6 +196,37 @@ impl App {
             }
             Message::Live(event) => {
                 self.live.apply(&event);
+                if self.chat.receive(&event, "otak-map-gui") {
+                    self.chat_error = None;
+                }
+                return Task::none();
+            }
+            Message::SelectLive(uid) => {
+                self.chat_open = uid.is_some();
+                self.live_selected = uid;
+                self.chat.clear_unread();
+                return Task::none();
+            }
+            Message::ToggleChat => {
+                self.chat_open = !self.chat_open;
+                if self.chat_open {
+                    self.chat.clear_unread();
+                }
+                return Task::none();
+            }
+            Message::ChatInput(value) => {
+                self.chat_input = value;
+                self.chat.clear_unread();
+                return Task::none();
+            }
+            Message::SendChat => return self.send_chat(),
+            Message::ChatSent(result) => {
+                if let Err(error) = result {
+                    eprintln!("Chat send: {error}");
+                    self.chat_error = Some("Chat send failed".into());
+                } else {
+                    self.chat_error = None;
+                }
                 return Task::none();
             }
             Message::Received(result) => {
@@ -264,6 +315,92 @@ impl App {
         self.load_tiles()
     }
 
+    fn send_chat(&mut self) -> Task<Message> {
+        let text = self.chat_input.trim().to_owned();
+        if text.is_empty() {
+            return Task::none();
+        }
+        let target = self
+            .live_selected
+            .clone()
+            .unwrap_or_else(|| "All".to_owned());
+        let now = otak_cot::CotTime::now().unwrap_or(otak_cot::CotTime::UNIX_EPOCH);
+        let event = otak_cot::geochat::message(&target, "OTAK-MAP", &text, now);
+        self.chat.push_mine(&event, &text);
+        self.chat_input.clear();
+        self.chat.clear_unread();
+        Task::perform(live::send_event(event), Message::ChatSent)
+    }
+
+    fn panel(&self) -> Element<'_, Message> {
+        if !self.chat_open && self.live_selected.is_none() {
+            return Space::new(0, 0).into();
+        }
+        let unit = self
+            .live_selected
+            .as_ref()
+            .and_then(|uid| self.live.units.get(uid));
+        let mut lines = column![].spacing(4);
+        for entry in self.chat.recent(8) {
+            let prefix = if entry.mine {
+                "me"
+            } else {
+                entry.from.as_str()
+            };
+            lines = lines.push(
+                text(format!(
+                    "{prefix}: {}",
+                    entry.text.chars().take(80).collect::<String>()
+                ))
+                .size(13),
+            );
+        }
+        let title = unit.map_or("All chat", |unit| unit.callsign.as_str());
+        let mut panel = column![
+            row![
+                text(title).size(18),
+                horizontal_space(),
+                button("×")
+                    .on_press(Message::ToggleChat)
+                    .style(button::text)
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(6);
+        if let Some(unit) = unit {
+            panel = panel
+                .push(text(&unit.uid).size(12))
+                .push(text(format!("{:.5}, {:.5}", unit.lat, unit.lon)).size(13))
+                .push(
+                    text(format!(
+                        "stale in {} min",
+                        (unit.stale - jiff::Timestamp::now().as_millisecond()).max(0) / 60_000
+                    ))
+                    .size(12),
+                );
+        }
+        panel = panel.push(lines);
+        if let Some(error) = &self.chat_error {
+            panel = panel.push(text(error).size(13).color(color!(0xff_be_90)));
+        }
+        panel = panel.push(
+            row![
+                text_input("Message…", &self.chat_input)
+                    .on_input(Message::ChatInput)
+                    .on_submit(Message::SendChat),
+                button("Send").on_press_maybe(
+                    (!self.chat_input.trim().is_empty()).then_some(Message::SendChat)
+                ),
+            ]
+            .spacing(6),
+        );
+        container(panel)
+            .width(320)
+            .padding(12)
+            .style(container::rounded_box)
+            .into()
+    }
+
     fn header(&self) -> Element<'_, Message> {
         let base = if self.send_failed {
             "Send failed"
@@ -287,14 +424,25 @@ impl App {
                 callsigns.join(", ")
             )
         };
+        let status = if self.chat.unread == 0 {
+            status
+        } else {
+            format!("{status} · {} unread", self.chat.unread)
+        };
         let accent = if status.starts_with("Connected") {
             color!(0x83_e2_be)
         } else {
             color!(0xff_ca_82)
         };
+        let chat_label = if self.chat.unread == 0 {
+            "Chat".to_owned()
+        } else {
+            format!("Chat ({})", self.chat.unread)
+        };
         let mut toolbar = row![
             self.editor.tools(),
             text(status).size(15).color(accent),
+            button(text(chat_label)).on_press(Message::ToggleChat),
             horizontal_space()
         ]
         .spacing(10)
@@ -339,7 +487,12 @@ impl App {
         let surface = stack![
             Space::new(Fill, Fill),
             canvas(map::Base(self)).width(Fill).height(Fill),
-            canvas(self).width(Fill).height(Fill)
+            canvas(self).width(Fill).height(Fill),
+            container(self.panel())
+                .width(Fill)
+                .height(Fill)
+                .align_x(Alignment::End)
+                .padding(8)
         ];
         let mut footer = row![]
             .spacing(10)

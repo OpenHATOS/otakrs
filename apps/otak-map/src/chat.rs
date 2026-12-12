@@ -1,0 +1,139 @@
+//! `GeoChat` messages carried in `CoT` events.
+
+use otak_cot::Event;
+use std::collections::HashSet;
+
+/// One chat line shown in the panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatEntry {
+    pub uid: String,
+    pub from: String,
+    pub text: String,
+    pub mine: bool,
+}
+
+/// Ordered chat history with duplicate suppression and an unread count.
+#[derive(Debug, Default)]
+pub struct ChatLog {
+    pub entries: Vec<ChatEntry>,
+    pub unread: usize,
+    seen: HashSet<String>,
+}
+
+impl ChatLog {
+    const MAX_ENTRIES: usize = 200;
+    const MAX_TEXT: usize = 1024;
+
+    /// Append an inbound `GeoChat` event. Returns true when it was new.
+    pub fn receive(&mut self, event: &Event, self_uid: &str) -> bool {
+        if event.cot_type != "b-t-f" || !self.seen.insert(event.uid.clone()) {
+            return false;
+        }
+        let Some(chat) = event.detail.get("__chat") else {
+            return false;
+        };
+        let chatroom = chat
+            .attrs
+            .iter()
+            .find(|(name, _)| name == "chatroom")
+            .map_or("All", |(_, value)| value.as_str());
+        let from = chat
+            .attrs
+            .iter()
+            .find(|(name, _)| name == "senderCallsign")
+            .map_or("unknown", |(_, value)| value.as_str())
+            .to_owned();
+        let text = event
+            .detail
+            .get("remarks")
+            .map_or_else(String::new, |remarks| plain_text(&remarks.inner_xml));
+        if text.is_empty() || chatroom != "All" && chatroom != self_uid {
+            return false;
+        }
+        let mine = from == "OTAK-MAP";
+        if !mine {
+            self.unread += 1;
+        }
+        self.entries.push(ChatEntry {
+            uid: event.uid.clone(),
+            from,
+            text: text.chars().take(Self::MAX_TEXT).collect(),
+            mine,
+        });
+        if self.entries.len() > Self::MAX_ENTRIES {
+            self.entries.remove(0);
+        }
+        true
+    }
+
+    /// Append a message this client sent so relayed copies are ignored.
+    pub fn push_mine(&mut self, event: &Event, text: &str) {
+        self.seen.insert(event.uid.clone());
+        self.entries.push(ChatEntry {
+            uid: event.uid.clone(),
+            from: "OTAK-MAP".into(),
+            text: text.chars().take(Self::MAX_TEXT).collect(),
+            mine: true,
+        });
+        if self.entries.len() > Self::MAX_ENTRIES {
+            self.entries.remove(0);
+        }
+    }
+
+    pub fn clear_unread(&mut self) {
+        self.unread = 0;
+    }
+
+    /// Latest lines for display.
+    pub fn recent(&self, count: usize) -> &[ChatEntry] {
+        let start = self.entries.len().saturating_sub(count);
+        &self.entries[start..]
+    }
+}
+
+/// Strip the small set of entities the remarks element may carry.
+fn plain_text(inner: &str) -> String {
+    let mut text = inner
+        .replace("<![CDATA[", "")
+        .replace("]]>", "")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    text.truncate(ChatLog::MAX_TEXT);
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inbound(uid: &str, room: &str, from: &str, text: &str) -> Event {
+        let now = otak_cot::CotTime::from_unix_ms(1_000).unwrap();
+        let mut message = otak_cot::geochat::message(room, from, text, now);
+        message.uid = uid.into();
+        message
+    }
+
+    #[test]
+    fn receives_broadcast_and_direct_messages_once() {
+        let mut log = ChatLog::default();
+        assert!(log.receive(
+            &inbound("c1", "All", "PEER", "hello &amp; hi"),
+            "otak-map-gui"
+        ));
+        assert!(!log.receive(&inbound("c1", "All", "PEER", "hello"), "otak-map-gui"));
+        assert!(log.receive(
+            &inbound("c2", "otak-map-gui", "PEER", "direct"),
+            "otak-map-gui"
+        ));
+        assert!(!log.receive(
+            &inbound("c3", "other-room", "PEER", "ignored"),
+            "otak-map-gui"
+        ));
+        assert_eq!(log.unread, 2);
+        assert_eq!(log.entries[0].text, "hello & hi");
+        assert_eq!(log.recent(1).len(), 1);
+    }
+}

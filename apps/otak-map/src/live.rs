@@ -113,6 +113,24 @@ fn self_marker() -> Event {
     event
 }
 
+/// Send one event on a short-lived connection.
+pub async fn send_event(event: Event) -> Result<(), String> {
+    let config = connection().ok_or("OTAK_TAK is not set")?;
+    let mut connection = otak_net::connect(&config)
+        .await
+        .map_err(|error| error.to_string())?;
+    connection
+        .handshake(Duration::from_millis(900))
+        .await
+        .map_err(|error| error.to_string())?;
+    connection
+        .send(&event)
+        .await
+        .map_err(|error| error.to_string())?;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    connection.close().await.map_err(|error| error.to_string())
+}
+
 /// Reconnecting live feed subscription.
 pub fn feed() -> impl iced::futures::Stream<Item = Message> {
     iced::stream::channel(64, |mut output| async move {
@@ -145,6 +163,18 @@ pub fn feed() -> impl iced::futures::Stream<Item = Message> {
 
 #[cfg(test)]
 mod tests {
+    use super::send_event;
+
+    #[tokio::test]
+    async fn sends_chat_when_otak_tak_is_configured() {
+        if env::var("OTAK_TAK").is_err() {
+            return;
+        }
+        let now = otak_cot::CotTime::now().expect("time");
+        let event = otak_cot::geochat::message("All", "OTAK-MAP", "gui send test", now);
+        send_event(event).await.expect("chat send");
+    }
+
     use super::*;
     use otak_cot::{CotTime, Detail, Element, Point};
 

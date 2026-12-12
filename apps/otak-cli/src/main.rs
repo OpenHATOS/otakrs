@@ -55,6 +55,36 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         wait: u64,
     },
+    /// Send a `GeoChat` message and optionally print relayed chat.
+    Chat {
+        /// Host:port of the server stream.
+        #[arg(long)]
+        to: String,
+        /// Message text.
+        #[arg(long)]
+        text: String,
+        /// `All` for broadcast or a recipient UID for a direct message.
+        #[arg(long, default_value = "All")]
+        room: String,
+        /// Callsign shown to recipients.
+        #[arg(long, default_value = "OTAK")]
+        sender: String,
+        /// Name expected in the server certificate (defaults to the address host).
+        #[arg(long)]
+        server_name: Option<String>,
+        /// PEM CA certificate that signs the server certificate.
+        #[arg(long)]
+        ca: Option<PathBuf>,
+        /// PEM client certificate for mutual TLS.
+        #[arg(long, requires = "key")]
+        cert: Option<PathBuf>,
+        /// PEM client private key for mutual TLS.
+        #[arg(long, requires = "cert")]
+        key: Option<PathBuf>,
+        /// Seconds to print relayed chat after sending.
+        #[arg(long, default_value_t = 0)]
+        watch: u64,
+    },
     /// Accept one stream connection and print received events as XML.
     Listen {
         /// Address to bind, e.g. 0.0.0.0:8087.
@@ -136,6 +166,17 @@ async fn run(command: Command) -> Result<(), String> {
             )
             .await
         }
+        Command::Chat {
+            to,
+            text,
+            room,
+            sender,
+            server_name,
+            ca,
+            cert,
+            key,
+            watch,
+        } => chat(to, text, room, sender, server_name, ca, cert, key, watch).await,
         Command::Listen {
             bind,
             cert,
@@ -157,7 +198,71 @@ fn event_from_file(path: &PathBuf) -> Result<Event, String> {
     Event::from_xml(&xml).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-#[allow(clippy::too_many_arguments)]
+fn tls(
+    server_name: Option<String>,
+    ca: Option<PathBuf>,
+    cert: Option<PathBuf>,
+    key: Option<PathBuf>,
+) -> Option<TlsConfig> {
+    if ca.is_none() && cert.is_none() {
+        return None;
+    }
+    Some(TlsConfig {
+        server_name,
+        ca,
+        identity: match (cert, key) {
+            (Some(cert_chain), Some(key)) => Some(Identity { cert_chain, key }),
+            _ => None,
+        },
+    })
+}
+
+#[expect(clippy::too_many_arguments, reason = "mirrors the send options")]
+async fn chat(
+    to: String,
+    text: String,
+    room: String,
+    sender: String,
+    server_name: Option<String>,
+    ca: Option<PathBuf>,
+    cert: Option<PathBuf>,
+    key: Option<PathBuf>,
+    watch: u64,
+) -> Result<(), String> {
+    let config = ConnectionConfig {
+        address: to,
+        tls: tls(server_name, ca, cert, key),
+    };
+    let now = CotTime::now().map_err(|error| error.to_string())?;
+    let event = otak_cot::geochat::message(&room, &sender, &text, now);
+    let mut connection = otak_net::connect(&config)
+        .await
+        .map_err(|error| error.to_string())?;
+    connection
+        .handshake(std::time::Duration::from_millis(900))
+        .await
+        .map_err(|error| error.to_string())?;
+    connection
+        .send(&event)
+        .await
+        .map_err(|error| error.to_string())?;
+    if watch > 0 {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(watch);
+        while tokio::time::Instant::now() < deadline {
+            let Ok(payload) = tokio::time::timeout_at(deadline, connection.next()).await else {
+                break;
+            };
+            let payload = payload.map_err(|error| error.to_string())?;
+            let event = payload.into_event();
+            if event.cot_type == "b-t-f" {
+                println!("{}", event.to_xml());
+            }
+        }
+    }
+    connection.close().await.map_err(|error| error.to_string())
+}
+
+#[expect(clippy::too_many_arguments, reason = "command options")]
 async fn send(
     to: String,
     xml: Option<PathBuf>,
@@ -187,18 +292,7 @@ async fn send(
             .build()
             .map_err(|error| error.to_string())?
     };
-    let tls = if ca.is_none() && cert.is_none() {
-        None
-    } else {
-        Some(TlsConfig {
-            server_name,
-            ca,
-            identity: match (cert, key) {
-                (Some(cert_chain), Some(key)) => Some(Identity { cert_chain, key }),
-                _ => None,
-            },
-        })
-    };
+    let tls = tls(server_name, ca, cert, key);
     let mut connection = otak_net::connect(&ConnectionConfig { address: to, tls })
         .await
         .map_err(|error| error.to_string())?;
