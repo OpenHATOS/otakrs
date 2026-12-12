@@ -39,6 +39,9 @@ enum Command {
         lat: Option<f64>,
         #[arg(long, required_unless_present = "xml")]
         lon: Option<f64>,
+        /// Name expected in the server certificate (defaults to the address host).
+        #[arg(long)]
+        server_name: Option<String>,
         /// PEM CA certificate that signs the server certificate.
         #[arg(long)]
         ca: Option<PathBuf>,
@@ -112,11 +115,27 @@ async fn run(command: Command) -> Result<(), String> {
             cot_type,
             lat,
             lon,
+            server_name,
             ca,
             cert,
             key,
             wait,
-        } => send(to, xml, uid, cot_type, lat, lon, ca, cert, key, wait).await,
+        } => {
+            send(
+                to,
+                xml,
+                uid,
+                cot_type,
+                lat,
+                lon,
+                server_name,
+                ca,
+                cert,
+                key,
+                wait,
+            )
+            .await
+        }
         Command::Listen {
             bind,
             cert,
@@ -146,6 +165,7 @@ async fn send(
     cot_type: Option<String>,
     lat: Option<f64>,
     lon: Option<f64>,
+    server_name: Option<String>,
     ca: Option<PathBuf>,
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
@@ -171,7 +191,7 @@ async fn send(
         None
     } else {
         Some(TlsConfig {
-            server_name: None,
+            server_name,
             ca,
             identity: match (cert, key) {
                 (Some(cert_chain), Some(key)) => Some(Identity { cert_chain, key }),
@@ -183,9 +203,17 @@ async fn send(
         .await
         .map_err(|error| error.to_string())?;
     connection
+        .handshake(std::time::Duration::from_millis(800))
+        .await
+        .map_err(|error| error.to_string())?;
+    connection
         .send(&event)
         .await
         .map_err(|error| error.to_string())?;
+    if wait == 0 {
+        // TAK Server drops in-flight data on an immediate close; allow it to consume the frame.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
     if wait > 0 {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(wait);
         while let Ok(Ok(payload)) = tokio::time::timeout_at(deadline, connection.next()).await {
