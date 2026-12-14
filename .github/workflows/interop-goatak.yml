@@ -1,0 +1,108 @@
+name: Interop (GoATAK)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - crates/otak-cot/**
+      - crates/otak-proto/**
+      - crates/otak-net/**
+      - apps/otak-cli/**
+      - .github/workflows/interop-goatak.yml
+  pull_request:
+    paths:
+      - crates/otak-cot/**
+      - crates/otak-proto/**
+      - crates/otak-net/**
+      - apps/otak-cli/**
+      - .github/workflows/interop-goatak.yml
+
+permissions:
+  contents: read
+
+env:
+  # Pinned kdudkov/goatak v0.24.0 commit SHA.
+  GOATAK_SHA: 7d6aabaa9378a8486b25e67077856d16c5a50615
+
+jobs:
+  goatak:
+    name: GoATAK TCP and TLS interop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build otak CLI
+        run: cargo build --locked -p otak-cli
+
+      - name: Build pinned GoATAK server
+        run: |
+          git clone --filter=blob:none https://github.com/kdudkov/goatak.git /tmp/goatak
+          git -C /tmp/goatak checkout "$GOATAK_SHA"
+          docker build -t goatak:pinned /tmp/goatak
+
+      - name: Run TCP and TLS interop scenarios
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'docker rm -f goatak-interop >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+
+          # Ephemeral CA + server/client certs for TLS 8089.
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj "/CN=OTAKRS-INTEROP-CA" \
+            -keyout "$work/ca.key" -out "$work/ca.pem"
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" \
+            -keyout "$work/server.key" -out "$work/server.csr"
+          printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\n' > "$work/server.ext"
+          openssl x509 -req -in "$work/server.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" \
+            -CAcreateserial -days 1 -extfile "$work/server.ext" -out "$work/server.pem"
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=otak-cli" \
+            -keyout "$work/client.key" -out "$work/client.csr"
+          openssl x509 -req -in "$work/client.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" \
+            -CAcreateserial -days 1 -out "$work/client.pem"
+
+          docker run -d --name goatak-interop --network host \
+            -v "$work:/certs:ro" \
+            goatak:pinned \
+            -tcp_port 8087 -ssl_port 8089 \
+            -cert /certs/server.pem -key /certs/server.key
+
+          for _ in $(seq 1 30); do
+            if nc -z 127.0.0.1 8087; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          echo "=== Probe ===" | tee "$work/interop.log"
+          ./target/debug/otak probe --host 127.0.0.1 --ports 8087,8089 --ca "$work/ca.pem" --format json | tee -a "$work/interop.log"
+
+          echo "=== TCP 8087 send/listen ===" | tee -a "$work/interop.log"
+          timeout 10 ./target/debug/otak listen --to 127.0.0.1:8087 --uid ANDROID-35482910482910 --count 1 --format line > "$work/tcp.out" &
+          listener_pid=$!
+          sleep 1
+          ./target/debug/otak send --to 127.0.0.1:8087 --xml testdata/cot/atak_sa.xml
+          wait "$listener_pid"
+          cat "$work/tcp.out" | tee -a "$work/interop.log"
+          grep -q "ANDROID-35482910482910" "$work/tcp.out"
+
+          echo "=== TLS 8089 send/listen ===" | tee -a "$work/interop.log"
+          timeout 10 ./target/debug/otak listen --to 127.0.0.1:8089 --ca "$work/ca.pem" --cert "$work/client.pem" --key "$work/client.key" --uid ANDROID-35482910482910 --count 1 --format line > "$work/tls.out" &
+          tls_pid=$!
+          sleep 1
+          ./target/debug/otak send --to 127.0.0.1:8089 --ca "$work/ca.pem" --cert "$work/client.pem" --key "$work/client.key" --xml testdata/cot/atak_sa.xml
+          wait "$tls_pid"
+          cat "$work/tls.out" | tee -a "$work/interop.log"
+          grep -q "ANDROID-35482910482910" "$work/tls.out"
+
+          cp "$work/interop.log" goatak-interop.log
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: goatak-interop-log
+          path: goatak-interop.log
+          if-no-files-found: ignore
