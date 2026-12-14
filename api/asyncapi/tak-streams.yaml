@@ -9,7 +9,7 @@ info:
     | Channel | Transport | Framing |
     |---|---|---|
     | `takproto` | WebSocket (`wss://host:8443/takproto/1`) | One **v1 stream frame per binary WS message**: `0xBF`, a varint length, then the TakMessage. Verified against TAK Server 5.9 (`TakProtoWebSocketHandler`) and WebTAK 4.10. |
-    | `cotStream` | TLS on 8089 (mTLS) or TCP on 8087 | Starts on v0 (concatenated XML). Moves to v1 frames after the `t-x-takp` handshake. |
+    | `cotStream` | TLS on 8089 (mTLS), upstream `stcp` on TCP 8088, or otakrs dev TCP on 8087 | Starts on v0 (concatenated XML). Moves to v1 frames after the `t-x-takp` handshake. Upstream TAK Server uses UDP 8087 for connectionless input and TCP 8088 for plaintext `stcp`; otakrs exposes plaintext dev TCP on 8087 by convention (also used by GoATAK). |
     | `meshSa` / `meshChat` | UDP multicast | `0xBF <ver> 0xBF` header + payload, or bare XML. |
   license: { name: MIT, url: 'https://github.com/OpenHATOS/otakrs/blob/main/LICENSE' }
   externalDocs:
@@ -34,10 +34,20 @@ servers:
     variables: { host: { default: otak.example } }
     security:
       - $ref: '#/components/securitySchemes/clientCert'
+  streamStcp:
+    host: '{host}:8088'
+    protocol: tcp
+    description: |
+      Upstream TAK Server plaintext streaming TCP (`stcp`) port. Unauthenticated; for local or
+      trusted-network interoperability only.
+    variables: { host: { default: otak.example } }
   streamTcp:
     host: '{host}:8087'
     protocol: tcp
-    description: Unauthenticated CoT stream, for development only. Disabled by default.
+    description: |
+      Unauthenticated plaintext CoT stream used by otakrs (and GoATAK) for development only;
+      disabled by default. Distinct from upstream TAK Server's connectionless UDP input on 8087
+      (upstream plaintext streaming TCP uses `streamStcp` on 8088).
     variables: { host: { default: otak.example } }
   meshSa:
     host: 239.2.3.1:6969
@@ -59,6 +69,7 @@ channels:
     address: null
     servers:
       - $ref: '#/servers/streamTls'
+      - $ref: '#/servers/streamStcp'
       - $ref: '#/servers/streamTcp'
     description: The persistent EUD connection. It starts on protocol v0. After `t-x-takp-r status=true`, both sides switch to v1.
     messages:
