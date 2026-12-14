@@ -6,7 +6,10 @@ mod output;
 use clap::{ArgAction, Parser, Subcommand};
 use config::FileConfig;
 use otak_cot::{CotTime, Event, Point, UNKNOWN};
-use otak_net::{ConnectionConfig, Identity, MeshConfig, MeshSocket, ServerTls, TlsConfig};
+use otak_net::{
+    ConnectionConfig, DEFAULT_MESH_GROUP, DEFAULT_MESH_PORT, Identity, MeshConfig, MeshSocket,
+    ServerTls, TlsConfig,
+};
 use otak_proto::ProtocolVersion;
 use output::{OutputFormat, format_event};
 use std::io::Read;
@@ -147,18 +150,36 @@ enum Command {
         #[arg(long)]
         count: Option<u64>,
     },
-    /// Send and receive UDP multicast mesh datagrams.
+    /// Join the UDP multicast mesh, send periodic self-SA, and print peers.
     Mesh {
-        /// Multicast group and port, e.g. 239.2.3.1:6969.
-        #[arg(long)]
-        join: SocketAddr,
-        /// `CoT` XML file to send.
+        /// Multicast group and port, e.g. `239.2.3.1:6969`.
+        #[arg(long, default_value_t = SocketAddrV4::new(DEFAULT_MESH_GROUP, DEFAULT_MESH_PORT))]
+        join: SocketAddrV4,
+        /// Local IPv4 interface address for multicast membership and egress.
+        #[arg(long, default_value_t = Ipv4Addr::UNSPECIFIED)]
+        interface: Ipv4Addr,
+        /// Optional one-shot `CoT` XML file to send on join.
         #[arg(long)]
         send: Option<PathBuf>,
-        /// Number of datagrams to receive before exiting.
-        #[arg(long, default_value_t = 1)]
-        count: u64,
-        /// Send the datagram as v0 XML instead of TAK Protocol v1.
+        /// Self UID for periodic SA announcements (e.g. `OTAK-1`).
+        #[arg(long)]
+        uid: Option<String>,
+        /// Callsign advertised in periodic self-SA events.
+        #[arg(long, default_value = "OTAK")]
+        callsign: String,
+        /// Latitude advertised in periodic self-SA events.
+        #[arg(long, default_value_t = 0.0)]
+        lat: f64,
+        /// Longitude advertised in periodic self-SA events.
+        #[arg(long, default_value_t = 0.0)]
+        lon: f64,
+        /// Interval in milliseconds between periodic self-SA broadcasts.
+        #[arg(long, default_value_t = 5000)]
+        interval_ms: u64,
+        /// Number of peer datagrams to print before exiting (omit to run indefinitely).
+        #[arg(long)]
+        count: Option<u64>,
+        /// Send datagrams as v0 XML instead of TAK Protocol v1.
         #[arg(long)]
         v0: bool,
     },
@@ -253,6 +274,7 @@ fn main() -> ExitCode {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "subcommand dispatch")]
 async fn run(
     command: Command,
     target: ClientTarget,
@@ -346,10 +368,31 @@ async fn run(
         }
         Command::Mesh {
             join,
+            interface,
             send,
+            uid,
+            callsign,
+            lat,
+            lon,
+            interval_ms,
             count,
             v0,
-        } => mesh(join, send, count, v0, target.format).await,
+        } => {
+            mesh(
+                join,
+                interface,
+                send,
+                uid,
+                callsign,
+                lat,
+                lon,
+                interval_ms,
+                count,
+                v0,
+                target.format,
+            )
+            .await
+        }
     }
 }
 
@@ -669,57 +712,103 @@ async fn listen_mesh(
     }
 }
 
+fn build_self_sa(uid: &str, callsign: &str, lat: f64, lon: f64) -> Result<Event, String> {
+    let now = CotTime::now().map_err(|error| error.to_string())?;
+    let mut event = Event::builder(uid, "a-f-G-U-C")
+        .how("m-g")
+        .time(now)
+        .point(Point {
+            lat,
+            lon,
+            hae: UNKNOWN,
+            ce: UNKNOWN,
+            le: UNKNOWN,
+        })
+        .build()
+        .map_err(|error| error.to_string())?;
+    event.detail.elements.push(otak_cot::Element {
+        name: "contact".into(),
+        attrs: vec![("callsign".into(), callsign.to_owned())],
+        inner_xml: String::new(),
+    });
+    Ok(event)
+}
+
+#[expect(clippy::too_many_arguments, reason = "mesh command options")]
 async fn mesh(
-    join: SocketAddr,
+    join: SocketAddrV4,
+    interface: Ipv4Addr,
     send: Option<PathBuf>,
-    count: u64,
+    uid: Option<String>,
+    callsign: String,
+    lat: f64,
+    lon: f64,
+    interval_ms: u64,
+    count: Option<u64>,
     v0: bool,
     format: OutputFormat,
 ) -> Result<(), String> {
-    debug!(join = %join, "joining mesh");
-    let socket = tokio::net::UdpSocket::bind(if join.is_ipv4() {
-        "0.0.0.0:0"
+    let version = if v0 {
+        ProtocolVersion::V0
     } else {
-        "[::]:0"
+        ProtocolVersion::V1
+    };
+    let socket = MeshSocket::bind(&MeshConfig {
+        group: *join.ip(),
+        port: join.port(),
+        interface,
+        send_version: version,
+        multicast_loop: true,
+        ttl: 1,
     })
-    .await
     .map_err(|error| error.to_string())?;
-    match join.ip() {
-        std::net::IpAddr::V4(group) => socket
-            .join_multicast_v4(group, std::net::Ipv4Addr::UNSPECIFIED)
-            .map_err(|error| error.to_string())?,
-        std::net::IpAddr::V6(group) => socket
-            .join_multicast_v6(&group, 0)
-            .map_err(|error| error.to_string())?,
-    }
+    debug!(join = %join, interface = %interface, "joined mesh");
+
     if let Some(path) = send {
         let event = event_from_file(&path)?;
-        let version = if v0 {
-            ProtocolVersion::V0
-        } else {
-            ProtocolVersion::V1
-        };
-        let datagram =
-            otak_proto::mesh_encode(&event, version).map_err(|error| error.to_string())?;
         socket
-            .send_to(&datagram, join)
+            .send(&event)
             .await
             .map_err(|error| error.to_string())?;
     }
-    let mut buffer = vec![0_u8; 64 * 1024];
-    let mut seen = 0;
-    while seen < count {
-        let (read, _) = socket
-            .recv_from(&mut buffer)
-            .await
-            .map_err(|error| error.to_string())?;
-        match otak_proto::mesh_decode(&buffer[..read]) {
-            Ok(payload) => {
-                println!("{}", format_event(payload.event(), format));
-                seen += 1;
+
+    let mut ticker = uid
+        .as_ref()
+        .map(|_| tokio::time::interval(std::time::Duration::from_millis(interval_ms.max(10))));
+    let mut seen = 0_u64;
+    loop {
+        if let Some(limit) = count
+            && seen >= limit
+        {
+            return Ok(());
+        }
+        tokio::select! {
+            () = async {
+                match ticker.as_mut() {
+                    Some(interval) => {
+                        interval.tick().await;
+                    }
+                    None => std::future::pending::<()>().await,
+                }
+            }, if ticker.is_some() => {
+                if let Some(self_uid) = uid.as_deref() {
+                    let sa = build_self_sa(self_uid, &callsign, lat, lon)?;
+                    socket.send(&sa).await.map_err(|error| error.to_string())?;
+                }
             }
-            Err(error) => eprintln!("otak: dropped datagram: {error}"),
+            received = socket.recv() => {
+                match received {
+                    Ok((payload, _)) => {
+                        let event = payload.event();
+                        if uid.as_deref() == Some(event.uid.as_str()) {
+                            continue;
+                        }
+                        println!("{}", format_event(event, format));
+                        seen += 1;
+                    }
+                    Err(error) => eprintln!("otak: dropped datagram: {error}"),
+                }
+            }
         }
     }
-    Ok(())
 }

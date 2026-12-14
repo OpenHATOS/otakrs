@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::net::Ipv4Addr;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -308,4 +308,91 @@ async fn listen_filters_by_type_and_uid_with_snapshot_output() {
     assert_eq!(parsed["type"], "a-f-G-U-C");
     assert_eq!(parsed["callsign"], "ALPHA-1");
     server2.await.unwrap();
+}
+
+#[tokio::test]
+async fn two_mesh_cli_instances_see_each_other_on_loopback() {
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let group = format!("{}:{port}", otak_net::DEFAULT_MESH_GROUP);
+
+    let mut child_a = Command::new(binary())
+        .args([
+            "mesh",
+            "--join",
+            &group,
+            "--interface",
+            "127.0.0.1",
+            "--uid",
+            "PEER-A",
+            "--callsign",
+            "ALPHA",
+            "--interval-ms",
+            "40",
+            "--format",
+            "line",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut child_b = Command::new(binary())
+        .args([
+            "mesh",
+            "--join",
+            &group,
+            "--interface",
+            "127.0.0.1",
+            "--uid",
+            "PEER-B",
+            "--callsign",
+            "BRAVO",
+            "--interval-ms",
+            "40",
+            "--format",
+            "line",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let stdout_a = child_a.stdout.take().unwrap();
+    let stdout_b = child_b.stdout.take().unwrap();
+
+    let read_a = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout_a).read_line(&mut line).unwrap();
+        line
+    });
+    let read_b = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout_b).read_line(&mut line).unwrap();
+        line
+    });
+
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
+        (read_a.await.unwrap(), read_b.await.unwrap())
+    })
+    .await;
+
+    let _ = child_a.kill();
+    let _ = child_b.kill();
+    let _ = child_a.wait();
+    let _ = child_b.wait();
+
+    let (line_a, line_b) =
+        result.expect("timed out waiting for mesh CLI peers to discover each other");
+    assert!(
+        line_a.contains("PEER-B") && line_a.contains("[BRAVO]"),
+        "{line_a}"
+    );
+    assert!(!line_a.contains("PEER-A"), "{line_a}");
+    assert!(
+        line_b.contains("PEER-A") && line_b.contains("[ALPHA]"),
+        "{line_b}"
+    );
+    assert!(!line_b.contains("PEER-B"), "{line_b}");
 }
