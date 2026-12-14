@@ -105,6 +105,8 @@ fn plan(format: DistFormat) -> Vec<Step> {
                     "target/release/otak",
                     "--desktop-file",
                     "packaging/linux/otak.desktop",
+                    "--icon-file",
+                    "packaging/linux/otak.svg",
                     "--output",
                     "appimage",
                 ],

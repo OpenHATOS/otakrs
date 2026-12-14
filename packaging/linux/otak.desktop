@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=otak
+Comment=Command-line CoT client for TAK streams and mesh
+Exec=otak
+Icon=otak
+Terminal=true
+Categories=Network;Utility;
