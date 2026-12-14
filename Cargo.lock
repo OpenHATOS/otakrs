@@ -2709,11 +2709,16 @@ dependencies = [
 name = "otak-cli"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.22.1",
  "clap",
  "otak-cot",
  "otak-datapkg",
+ "otak-marti",
  "otak-net",
+ "otak-pki",
  "otak-proto",
+ "rcgen",
  "serde",
  "serde_json",
  "tempfile",

@@ -11,7 +11,7 @@ repository.workspace = true
 [dependencies]
 quick-xml = "0.41"
 thiserror = "2"
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lints]
 workspace = true
