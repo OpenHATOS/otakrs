@@ -448,3 +448,46 @@ async fn probe_reports_open_port_negotiated_version_and_closed_port() {
     assert_eq!(ports[1]["open"], false);
     server.await.unwrap();
 }
+
+#[test]
+fn datapkg_build_and_inspect_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let sample = dir.path().join("sample.txt");
+    let zip_path = dir.path().join("bundle.zip");
+    std::fs::write(&sample, b"hello-tak").unwrap();
+
+    let build = Command::new(binary())
+        .args([
+            "datapkg",
+            "build",
+            "--uid",
+            "dp-1",
+            "--name",
+            "Test Bundle",
+            "--output",
+            zip_path.to_str().unwrap(),
+            "--file",
+            sample.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+
+    let inspect = Command::new(binary())
+        .args([
+            "datapkg",
+            "inspect",
+            zip_path.to_str().unwrap(),
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(inspect.status.success(), "{inspect:?}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&String::from_utf8(inspect.stdout).unwrap()).unwrap();
+    assert_eq!(parsed["uid"], "dp-1");
+    assert_eq!(parsed["name"], "Test Bundle");
+    assert_eq!(parsed["files"][0]["path"], "sample.txt");
+    assert_eq!(parsed["files"][0]["bytes"], 9);
+}

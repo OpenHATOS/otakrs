@@ -1,0 +1,17 @@
+[package]
+name = "otak-datapkg"
+description = "TAK data packages (zip + MANIFEST/manifest.xml), .pref connection profiles, and enrollment URIs"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+quick-xml = "0.41"
+thiserror = "2"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[lints]
+workspace = true
