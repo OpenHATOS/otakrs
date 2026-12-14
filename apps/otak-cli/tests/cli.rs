@@ -68,6 +68,7 @@ fn help_documents_subcommands_and_global_options() {
         "chat",
         "listen",
         "mesh",
+        "probe",
         "--config",
         "--format",
         "--verbose",
@@ -395,4 +396,55 @@ async fn two_mesh_cli_instances_see_each_other_on_loopback() {
         "{line_b}"
     );
     assert!(!line_b.contains("PEER-B"), "{line_b}");
+}
+
+#[tokio::test]
+async fn probe_reports_open_port_negotiated_version_and_closed_port() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let open_port = listener.local_addr().unwrap().port();
+
+    let unused = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed_port = unused.local_addr().unwrap().port();
+    drop(unused);
+
+    let server = tokio::spawn(async move {
+        // First accept is the TCP reachability check; second accept is the TAK stream probe.
+        let _ = listener.accept().await.unwrap();
+        let mut conn = otak_net::accept_plain(&listener).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(2), conn.next()).await;
+    });
+
+    let ports_arg = format!("{open_port},{closed_port}");
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(binary())
+            .args([
+                "probe",
+                "--host",
+                "127.0.0.1",
+                "--ports",
+                &ports_arg,
+                "--timeout-ms",
+                "800",
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&String::from_utf8(output.stdout).unwrap()).unwrap();
+    assert_eq!(parsed["host"], "127.0.0.1");
+    let ports = parsed["ports"].as_array().unwrap();
+    assert_eq!(ports.len(), 2);
+    assert_eq!(ports[0]["port"], open_port);
+    assert_eq!(ports[0]["open"], true);
+    assert_eq!(ports[0]["protocol"], "v1");
+    assert_eq!(ports[0]["server_uid"], "otak-server");
+    assert_eq!(ports[1]["port"], closed_port);
+    assert_eq!(ports[1]["open"], false);
+    server.await.unwrap();
 }

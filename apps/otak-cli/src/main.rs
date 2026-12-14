@@ -183,6 +183,27 @@ enum Command {
         #[arg(long)]
         v0: bool,
     },
+    /// Probe TAK ports, negotiated protocol version, and server version.
+    Probe {
+        /// Target hostname or IP address to probe.
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        /// Ports to probe (comma-separated).
+        #[arg(long, value_delimiter = ',', default_values_t = [8087_u16, 8088, 8089, 8443, 8446])]
+        ports: Vec<u16>,
+        /// Ports that expect TLS (comma-separated).
+        #[arg(long, value_delimiter = ',', default_values_t = [8089_u16, 8443, 8446])]
+        tls_ports: Vec<u16>,
+        /// Per-port connect and handshake timeout in milliseconds.
+        #[arg(long, default_value_t = 1000)]
+        timeout_ms: u64,
+        /// PEM client certificate for mutual TLS probes.
+        #[arg(long, requires = "key", conflicts_with = "p12")]
+        cert: Option<PathBuf>,
+        /// PEM client private key for mutual TLS probes.
+        #[arg(long, requires = "cert", conflicts_with = "p12")]
+        key: Option<PathBuf>,
+    },
 }
 
 struct ClientTarget {
@@ -389,6 +410,32 @@ async fn run(
                 interval_ms,
                 count,
                 v0,
+                target.format,
+            )
+            .await
+        }
+        Command::Probe {
+            host,
+            ports,
+            tls_ports,
+            timeout_ms,
+            cert,
+            key,
+        } => {
+            let tls_cfg = tls(
+                target.server_name,
+                target.ca,
+                cert.or(file_cert),
+                key.or(file_key),
+                target.p12,
+                target.p12_pass,
+            )?;
+            probe(
+                &host,
+                &ports,
+                &tls_ports,
+                std::time::Duration::from_millis(timeout_ms),
+                tls_cfg,
                 target.format,
             )
             .await
@@ -811,4 +858,146 @@ async fn mesh(
             }
         }
     }
+}
+
+#[derive(serde::Serialize)]
+struct ProbePortReport {
+    port: u16,
+    open: bool,
+    tls: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protocol: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offered_versions: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server_uid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+}
+
+async fn probe_one(
+    host: &str,
+    port: u16,
+    is_tls: bool,
+    timeout: std::time::Duration,
+    tls_cfg: Option<TlsConfig>,
+) -> ProbePortReport {
+    let address = format!("{host}:{port}");
+    let tcp_ok = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(&address))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .is_some();
+    if !tcp_ok {
+        return ProbePortReport {
+            port,
+            open: false,
+            tls: is_tls,
+            protocol: None,
+            offered_versions: None,
+            server_uid: None,
+            server_version: None,
+            note: None,
+        };
+    }
+
+    let conn_cfg = ConnectionConfig {
+        address,
+        tls: if is_tls {
+            Some(tls_cfg.unwrap_or_default())
+        } else {
+            None
+        },
+    };
+    let connected = tokio::time::timeout(timeout, otak_net::connect(&conn_cfg)).await;
+    let Ok(Ok(mut conn)) = connected else {
+        let note = match connected {
+            Err(_) => "handshake timed out".to_owned(),
+            Ok(Err(err)) => err.to_string(),
+            Ok(Ok(_)) => unreachable!(),
+        };
+        return ProbePortReport {
+            port,
+            open: true,
+            tls: is_tls,
+            protocol: None,
+            offered_versions: None,
+            server_uid: None,
+            server_version: None,
+            note: Some(note),
+        };
+    };
+
+    let version = conn
+        .handshake(timeout)
+        .await
+        .unwrap_or_else(|_| conn.version());
+    let protocol = match version {
+        ProtocolVersion::V0 => "v0",
+        ProtocolVersion::V1 => "v1",
+    };
+    let offered_versions = conn.offered_versions().map(<[u32]>::to_vec);
+    let server_uid = conn.server_uid().map(str::to_owned);
+    let server_version = conn.server_version().map(str::to_owned);
+    let _ = conn.close().await;
+
+    ProbePortReport {
+        port,
+        open: true,
+        tls: is_tls,
+        protocol: Some(protocol),
+        offered_versions,
+        server_uid,
+        server_version,
+        note: None,
+    }
+}
+
+async fn probe(
+    host: &str,
+    ports: &[u16],
+    tls_ports: &[u16],
+    timeout: std::time::Duration,
+    tls_cfg: Option<TlsConfig>,
+    format: OutputFormat,
+) -> Result<(), String> {
+    let mut reports = Vec::with_capacity(ports.len());
+    for &port in ports {
+        let is_tls = tls_ports.contains(&port);
+        reports.push(probe_one(host, port, is_tls, timeout, tls_cfg.clone()).await);
+    }
+
+    if format == OutputFormat::Json {
+        let payload = serde_json::json!({
+            "host": host,
+            "ports": reports,
+        });
+        let text = serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?;
+        println!("{text}");
+    } else {
+        for report in &reports {
+            let transport = if report.tls { "tls" } else { "tcp" };
+            if !report.open {
+                println!("{}/{transport} closed", report.port);
+                continue;
+            }
+            let mut fields = vec![format!("{}/{transport} open", report.port)];
+            if let Some(proto) = report.protocol {
+                fields.push(format!("protocol={proto}"));
+            }
+            if let Some(uid) = &report.server_uid {
+                fields.push(format!("server_uid={uid}"));
+            }
+            if let Some(ver) = &report.server_version {
+                fields.push(format!("server_version={ver}"));
+            }
+            if let Some(note) = &report.note {
+                fields.push(format!("note=\"{note}\""));
+            }
+            println!("{}", fields.join(" "));
+        }
+    }
+    Ok(())
 }
