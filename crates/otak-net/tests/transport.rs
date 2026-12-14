@@ -1,5 +1,7 @@
 // Ephemeral certificates generated per run with the system openssl; no keys are committed.
-use otak_net::{ConnectionConfig, Identity, ServerTls, TlsConfig, accept, accept_plain, connect};
+use otak_net::{
+    ConnectionConfig, Identity, NetError, ServerTls, TlsConfig, accept, accept_plain, connect,
+};
 use otak_proto::{Payload, ProtocolVersion};
 use std::path::PathBuf;
 use tokio::net::TcpListener;
@@ -135,9 +137,84 @@ async fn mutual_tls_roundtrip() {
         tls: Some(TlsConfig {
             server_name: None,
             ca: Some(ca_cert_path),
-            identity: Some(Identity {
+            identity: Some(Identity::Pem {
                 cert_chain: client_cert_path,
                 key: client_key_path,
+            }),
+        }),
+    })
+    .await
+    .unwrap();
+    client.send(&sa()).await.unwrap();
+    assert_eq!(client.version(), ProtocolVersion::V0);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn mutual_tls_pkcs12_roundtrip_and_wrong_passphrase() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ca_cert_path, server_cert_path, server_key_path, client_cert_path, client_key_path) =
+        certificates(dir.path());
+    let p12_path = dir.path().join("client.p12");
+    openssl(&[
+        "pkcs12",
+        "-export",
+        "-inkey",
+        client_key_path.to_str().unwrap(),
+        "-in",
+        client_cert_path.to_str().unwrap(),
+        "-certfile",
+        ca_cert_path.to_str().unwrap(),
+        "-out",
+        p12_path.to_str().unwrap(),
+        "-passout",
+        "pass:test-pass",
+    ]);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+
+    let wrong = connect(&ConnectionConfig {
+        address: address.clone(),
+        tls: Some(TlsConfig {
+            server_name: None,
+            ca: Some(ca_cert_path.clone()),
+            identity: Some(Identity::Pkcs12 {
+                path: p12_path.clone(),
+                passphrase: "wrong-pass".into(),
+            }),
+        }),
+    })
+    .await;
+    match wrong {
+        Err(NetError::Certificate(msg)) => {
+            assert!(msg.contains("passphrase"), "unexpected error: {msg}");
+        }
+        Err(other) => panic!("expected NetError::Certificate, got {other:?}"),
+        Ok(_) => panic!("expected wrong passphrase to fail"),
+    }
+    // Drain the TCP connection opened before `tls::client` rejected the passphrase.
+    let _ = listener.accept().await.unwrap();
+
+    let config = ServerTls {
+        cert_chain: server_cert_path,
+        key: server_key_path,
+        client_ca: Some(ca_cert_path.clone()),
+    };
+    let server = tokio::spawn(async move {
+        let mut connection = accept(&listener, &config).await.unwrap();
+        let received = connection.next().await.unwrap();
+        assert_eq!(received.event().uid, "ANDROID-35482910482910");
+    });
+
+    let mut client = connect(&ConnectionConfig {
+        address,
+        tls: Some(TlsConfig {
+            server_name: None,
+            ca: Some(ca_cert_path),
+            identity: Some(Identity::Pkcs12 {
+                path: p12_path,
+                passphrase: "test-pass".into(),
             }),
         }),
     })

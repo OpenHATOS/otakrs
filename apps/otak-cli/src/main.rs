@@ -51,6 +51,12 @@ enum Command {
         /// PEM client private key for mutual TLS.
         #[arg(long, requires = "cert")]
         key: Option<PathBuf>,
+        /// PKCS#12 (.p12 / .pfx) client identity for mutual TLS.
+        #[arg(long, conflicts_with_all = ["cert", "key"])]
+        p12: Option<PathBuf>,
+        /// Passphrase for the PKCS#12 identity file.
+        #[arg(long, requires = "p12", default_value = "")]
+        p12_pass: String,
         /// Seconds to wait for relayed events after sending.
         #[arg(long, default_value_t = 0)]
         wait: u64,
@@ -84,6 +90,12 @@ enum Command {
         /// PEM client private key for mutual TLS.
         #[arg(long, requires = "cert")]
         key: Option<PathBuf>,
+        /// PKCS#12 (.p12 / .pfx) client identity for mutual TLS.
+        #[arg(long, conflicts_with_all = ["cert", "key"])]
+        p12: Option<PathBuf>,
+        /// Passphrase for the PKCS#12 identity file.
+        #[arg(long, requires = "p12", default_value = "")]
+        p12_pass: String,
         /// Seconds to print relayed chat after sending.
         #[arg(long, default_value_t = 0)]
         watch: u64,
@@ -152,6 +164,8 @@ async fn run(command: Command) -> Result<(), String> {
             ca,
             cert,
             key,
+            p12,
+            p12_pass,
             wait,
         } => {
             send(
@@ -165,6 +179,8 @@ async fn run(command: Command) -> Result<(), String> {
                 ca,
                 cert,
                 key,
+                p12,
+                p12_pass,
                 wait,
             )
             .await
@@ -179,6 +195,8 @@ async fn run(command: Command) -> Result<(), String> {
             ca,
             cert,
             key,
+            p12,
+            p12_pass,
             watch,
         } => {
             chat(
@@ -191,6 +209,8 @@ async fn run(command: Command) -> Result<(), String> {
                 ca,
                 cert,
                 key,
+                p12,
+                p12_pass,
                 watch,
             )
             .await
@@ -221,17 +241,26 @@ fn tls(
     ca: Option<PathBuf>,
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
+    p12: Option<PathBuf>,
+    p12_pass: String,
 ) -> Option<TlsConfig> {
-    if ca.is_none() && cert.is_none() {
+    if ca.is_none() && cert.is_none() && p12.is_none() {
         return None;
     }
+    let identity = if let Some(path) = p12 {
+        Some(Identity::Pkcs12 {
+            path,
+            passphrase: p12_pass,
+        })
+    } else if let (Some(cert_chain), Some(key)) = (cert, key) {
+        Some(Identity::Pem { cert_chain, key })
+    } else {
+        None
+    };
     Some(TlsConfig {
         server_name,
         ca,
-        identity: match (cert, key) {
-            (Some(cert_chain), Some(key)) => Some(Identity { cert_chain, key }),
-            _ => None,
-        },
+        identity,
     })
 }
 
@@ -246,11 +275,13 @@ async fn chat(
     ca: Option<PathBuf>,
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
+    p12: Option<PathBuf>,
+    p12_pass: String,
     watch: u64,
 ) -> Result<(), String> {
     let config = ConnectionConfig {
         address: to,
-        tls: tls(server_name, ca, cert, key),
+        tls: tls(server_name, ca, cert, key, p12, p12_pass),
     };
     let now = CotTime::now().map_err(|error| error.to_string())?;
     let event = otak_cot::geochat::message(&room, &sender, &sender_uid, &text, now);
@@ -293,6 +324,8 @@ async fn send(
     ca: Option<PathBuf>,
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
+    p12: Option<PathBuf>,
+    p12_pass: String,
     wait: u64,
 ) -> Result<(), String> {
     let event = if let Some(path) = xml {
@@ -311,7 +344,7 @@ async fn send(
             .build()
             .map_err(|error| error.to_string())?
     };
-    let tls = tls(server_name, ca, cert, key);
+    let tls = tls(server_name, ca, cert, key, p12, p12_pass);
     let mut connection = otak_net::connect(&ConnectionConfig { address: to, tls })
         .await
         .map_err(|error| error.to_string())?;
