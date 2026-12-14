@@ -1,0 +1,12 @@
+# Default repository owner for review routing.
+* @kerryhatcher
+
+# Protocol crates and machine-readable API contracts.
+/crates/otak-cot/ @kerryhatcher
+/crates/otak-proto/ @kerryhatcher
+/api/ @kerryhatcher
+
+# Security-sensitive transport, PKI, and CI/release workflows.
+/crates/otak-net/ @kerryhatcher
+/crates/otak-pki/ @kerryhatcher
+/.github/ @kerryhatcher
