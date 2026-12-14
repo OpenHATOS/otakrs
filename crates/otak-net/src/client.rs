@@ -17,6 +17,11 @@ pub(crate) enum Role {
     Server(ServerNegotiator),
 }
 
+pub(crate) enum ConnectionEvent {
+    Payload(Box<Payload>),
+    Pong,
+}
+
 /// One negotiated TAK stream.
 pub struct Connection {
     stream: Box<dyn AsyncReadWrite + Unpin + Send>,
@@ -91,10 +96,25 @@ impl Connection {
     /// Returns an error when the peer closes or framing fails.
     pub async fn next(&mut self) -> Result<Payload, NetError> {
         loop {
+            if let ConnectionEvent::Payload(payload) = self.next_event().await? {
+                return Ok(*payload);
+            }
+        }
+    }
+
+    pub(crate) async fn next_event(&mut self) -> Result<ConnectionEvent, NetError> {
+        loop {
             if let Some(payload) = self.decoder.next() {
                 let payload = payload?;
+                let is_pong = matches!(
+                    otak_proto::classify(payload.event()),
+                    Some(otak_proto::Control::Pong)
+                );
                 if self.handle(payload.event()).await? {
-                    return Ok(payload);
+                    return Ok(ConnectionEvent::Payload(Box::new(payload)));
+                }
+                if is_pong {
+                    return Ok(ConnectionEvent::Pong);
                 }
                 continue;
             }
@@ -133,7 +153,8 @@ impl Connection {
     /// # Errors
     /// Returns a framing or I/O error.
     pub async fn ping(&mut self) -> Result<(), NetError> {
-        let ping = otak_proto::ping(&self.ping_uid, self.now);
+        let now = CotTime::now().unwrap_or(self.now);
+        let ping = otak_proto::ping(&self.ping_uid, now);
         self.send(&ping).await
     }
 
