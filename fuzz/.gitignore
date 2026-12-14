@@ -6,5 +6,5 @@ corpus/*/*
 !corpus/*/v0
 !corpus/*/v1
 !corpus/*/one
-!corpus/*/fuzz_regression_invalid_name
+!corpus/*/fuzz_regression_*
 Cargo.lock

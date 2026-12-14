@@ -104,3 +104,20 @@ fn rejects_names_that_cannot_be_written_back() {
         .replace("<contact ", "<contactpoint=\"*:-1:stcp\"/> <!--");
     assert!(matches!(Event::from_xml(&xml), Err(CotError::Xml(_))));
 }
+
+// Regression: fuzz/corpus/cot_xml/fuzz_regression_colon_prefix. Names were cut at the first
+// colon, so `::x` became `:x` and `xml:lang` became `lang`.
+#[test]
+fn keeps_prefixed_and_colon_names_verbatim() {
+    let xml = r#"<event version="2.0" uid="u" type="a-f-G" time="2026-12-11T17:00:00Z" start="2026-12-11T17:00:00Z" stale="2026-12-11T17:05:00Z" how="m-g"><point lat="0" lon="0" hae="0" ce="0" le="0"/><detail><x:tag xml:lang="en" ::k="v"/></detail></event>"#;
+    let e = Event::from_xml(xml).unwrap();
+    let el = e.detail.get("x:tag").unwrap();
+    assert_eq!(
+        el.attrs,
+        vec![
+            ("xml:lang".to_string(), "en".to_string()),
+            ("::k".to_string(), "v".to_string())
+        ]
+    );
+    assert_eq!(Event::from_xml(&e.to_xml()).unwrap(), e);
+}

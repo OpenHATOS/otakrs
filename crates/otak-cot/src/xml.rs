@@ -249,7 +249,7 @@ fn attributes(start: &BytesStart<'_>) -> Result<Vec<(String, String)>, CotError>
         .attributes()
         .map(|attr| {
             let attr = attr.map_err(|err| CotError::Xml(err.to_string()))?;
-            let name = String::from_utf8(attr.key.local_name().as_ref().to_vec())
+            let name = String::from_utf8(attr.key.as_ref().to_vec())
                 .map_err(|err| CotError::Xml(err.to_string()))?;
             validate_name(&name)?;
             let value = attr
@@ -262,7 +262,7 @@ fn attributes(start: &BytesStart<'_>) -> Result<Vec<(String, String)>, CotError>
 }
 
 fn decode_name(element: &BytesStart<'_>) -> Result<String, CotError> {
-    let name = String::from_utf8(element.name().local_name().as_ref().to_vec())
+    let name = String::from_utf8(element.name().as_ref().to_vec())
         .map_err(|err| CotError::Xml(err.to_string()))?;
     validate_name(&name)?;
     Ok(name)
