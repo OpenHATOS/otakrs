@@ -6,6 +6,7 @@ members = [
     "crates/otak-cot",
     "crates/otak-net",
     "crates/otak-pins",
+    "crates/otak-pki",
     "crates/otak-proto",
     "xtask",
 ]
