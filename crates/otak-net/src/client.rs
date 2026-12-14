@@ -31,6 +31,9 @@ pub struct Connection {
     ping_uid: String,
     now: CotTime,
     buf: Vec<u8>,
+    server_uid: Option<String>,
+    server_version: Option<String>,
+    offered_versions: Option<Vec<u32>>,
 }
 
 impl Connection {
@@ -47,12 +50,33 @@ impl Connection {
             ping_uid,
             now: CotTime::now().unwrap_or(CotTime::UNIX_EPOCH),
             buf: vec![0_u8; 16 * 1024],
+            server_uid: None,
+            server_version: None,
+            offered_versions: None,
         }
     }
 
     #[must_use]
     pub fn version(&self) -> ProtocolVersion {
         self.version
+    }
+
+    /// Server UID observed in the initial `t-x-takp-v` version greeting, if any.
+    #[must_use]
+    pub fn server_uid(&self) -> Option<&str> {
+        self.server_uid.as_deref()
+    }
+
+    /// Server version string observed in `<TakServerVersionInfo>` inside the greeting, if any.
+    #[must_use]
+    pub fn server_version(&self) -> Option<&str> {
+        self.server_version.as_deref()
+    }
+
+    /// Protocol versions advertised by the server in its greeting, if any.
+    #[must_use]
+    pub fn offered_versions(&self) -> Option<&[u32]> {
+        self.offered_versions.as_deref()
     }
 
     /// Send one application event in the negotiated version.
@@ -73,6 +97,17 @@ impl Connection {
 
     /// Handle one payload; returns true when the application should see it.
     async fn handle(&mut self, event: &Event) -> Result<bool, NetError> {
+        if let Some(otak_proto::Control::VersionOffer(versions)) = otak_proto::classify(event) {
+            if self.server_uid.is_none() && !event.uid.is_empty() {
+                self.server_uid = Some(event.uid.clone());
+            }
+            if self.offered_versions.is_none() {
+                self.offered_versions = Some(versions);
+            }
+            if self.server_version.is_none() {
+                self.server_version = extract_server_version(event);
+            }
+        }
         let step = match &mut self.role {
             Role::Client(negotiator) => negotiator.on_event(event, self.now),
             Role::Server(negotiator) => negotiator.on_event(event, self.now),
@@ -192,4 +227,22 @@ pub async fn connect(config: &ConnectionConfig) -> Result<Connection, NetError> 
         Role::Client(ClientNegotiator::new(ProtocolVersion::V1)),
         "otakrs".into(),
     ))
+}
+
+fn extract_server_version(event: &Event) -> Option<String> {
+    for element in &event.detail.elements {
+        for needle in ["serverVersion=\"", "serverVersion='"] {
+            if let Some(start) = element.inner_xml.find(needle) {
+                let rest = &element.inner_xml[start + needle.len()..];
+                let quote = if needle.ends_with('"') { '"' } else { '\'' };
+                if let Some(end) = rest.find(quote) {
+                    let version = &rest[..end];
+                    if !version.is_empty() {
+                        return Some(version.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    None
 }
