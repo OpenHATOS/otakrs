@@ -233,3 +233,79 @@ async fn sends_over_udp_multicast_mesh() {
         .unwrap();
     assert_eq!(payload.event().uid, "ANDROID-35482910482910");
 }
+
+#[tokio::test]
+async fn listen_filters_by_type_and_uid_with_snapshot_output() {
+    let sa_xml = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/cot/atak_sa.xml"
+    ))
+    .unwrap();
+    let sa_event = otak_cot::Event::from_xml(&sa_xml).unwrap();
+    let chat_event = otak_cot::geochat::message("All", "BRAVO", "BRAVO-1", "hello", sa_event.time);
+
+    // 1. Filter by --type a-f with --format line
+    let listener1 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr1 = listener1.local_addr().unwrap().to_string();
+    let sa_clone = sa_event.clone();
+    let chat_clone = chat_event.clone();
+    let server1 = tokio::spawn(async move {
+        let mut conn = otak_net::accept_plain(&listener1).await.unwrap();
+        conn.send(&chat_clone).await.unwrap();
+        conn.send(&sa_clone).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_millis(200), conn.next()).await;
+    });
+
+    let out1 = tokio::task::spawn_blocking(move || {
+        Command::new(binary())
+            .args([
+                "listen", "--to", &addr1, "--type", "a-f", "--count", "1", "--format", "line",
+            ])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(out1.status.success(), "{out1:?}");
+    assert_eq!(
+        String::from_utf8(out1.stdout).unwrap().trim(),
+        "2026-12-11T17:00:00.000Z a-f-G-U-C ANDROID-35482910482910 (32.84069, -83.63240) [ALPHA-1]"
+    );
+    server1.await.unwrap();
+
+    // 2. Filter by --uid with --format json
+    let listener2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr2 = listener2.local_addr().unwrap().to_string();
+    let server2 = tokio::spawn(async move {
+        let mut conn = otak_net::accept_plain(&listener2).await.unwrap();
+        conn.send(&chat_event).await.unwrap();
+        conn.send(&sa_event).await.unwrap();
+        let _ = tokio::time::timeout(Duration::from_millis(200), conn.next()).await;
+    });
+
+    let out2 = tokio::task::spawn_blocking(move || {
+        Command::new(binary())
+            .args([
+                "listen",
+                "--to",
+                &addr2,
+                "--uid",
+                "ANDROID-35482910482910",
+                "--count",
+                "1",
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(out2.status.success(), "{out2:?}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(String::from_utf8(out2.stdout).unwrap().trim()).unwrap();
+    assert_eq!(parsed["uid"], "ANDROID-35482910482910");
+    assert_eq!(parsed["type"], "a-f-G-U-C");
+    assert_eq!(parsed["callsign"], "ALPHA-1");
+    server2.await.unwrap();
+}
