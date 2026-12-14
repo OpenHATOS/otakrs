@@ -202,4 +202,12 @@ mod tests {
             run_args(&args).unwrap();
         }
     }
+
+    #[test]
+    fn packaging_assets_exist() {
+        let root = workspace_root();
+        assert!(root.join("packaging/linux/otak.desktop").is_file());
+        assert!(root.join("packaging/linux/otak.svg").is_file());
+        assert!(root.join("packaging/oci/Dockerfile.otak").is_file());
+    }
 }
