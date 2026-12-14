@@ -117,20 +117,35 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         watch: u64,
     },
-    /// Accept one stream connection and print received events.
+    /// Listen for `CoT` events over a TCP/TLS stream or UDP multicast mesh and print them.
     Listen {
-        /// Address to bind, e.g. 0.0.0.0:8087.
-        #[arg(long)]
-        bind: SocketAddr,
-        /// PEM server certificate. Enables TLS when set.
+        /// Address to bind as a listener, e.g. 0.0.0.0:8087.
+        #[arg(long, conflicts_with_all = ["to", "mesh"])]
+        bind: Option<SocketAddr>,
+        /// Listen on an IPv4 UDP multicast mesh group, e.g. `239.2.3.1:6969`.
+        #[arg(long, conflicts_with_all = ["bind", "to"])]
+        mesh: Option<SocketAddrV4>,
+        /// Local IPv4 interface address for multicast mesh membership.
+        #[arg(long, default_value_t = Ipv4Addr::UNSPECIFIED, requires = "mesh")]
+        interface: Ipv4Addr,
+        /// PEM certificate (server cert with `--bind`, or client cert with `--to`).
         #[arg(long, requires = "key")]
         cert: Option<PathBuf>,
-        /// PEM server private key.
+        /// PEM private key (server key with `--bind`, or client key with `--to`).
         #[arg(long, requires = "cert")]
         key: Option<PathBuf>,
-        /// PEM CA for required client certificates.
-        #[arg(long, requires = "cert")]
+        /// PEM CA for required client certificates (with `--bind`).
+        #[arg(long, requires = "bind")]
         client_ca: Option<PathBuf>,
+        /// Only print events whose `CoT` type starts with this prefix (e.g. `a-f`, `b-t-f`).
+        #[arg(long = "type")]
+        filter_type: Option<String>,
+        /// Only print events with this exact UID.
+        #[arg(long = "uid")]
+        filter_uid: Option<String>,
+        /// Exit after printing this many matching events.
+        #[arg(long)]
+        count: Option<u64>,
     },
     /// Send and receive UDP multicast mesh datagrams.
     Mesh {
@@ -156,6 +171,32 @@ struct ClientTarget {
     p12: Option<PathBuf>,
     p12_pass: Option<String>,
     format: OutputFormat,
+}
+
+impl ClientTarget {
+    fn into_connection_config(
+        self,
+        cert: Option<PathBuf>,
+        key: Option<PathBuf>,
+        missing_msg: &str,
+    ) -> Result<(ConnectionConfig, OutputFormat), String> {
+        let to = self.to.ok_or_else(|| missing_msg.to_owned())?;
+        let tls_cfg = tls(
+            self.server_name,
+            self.ca,
+            cert,
+            key,
+            self.p12,
+            self.p12_pass,
+        )?;
+        Ok((
+            ConnectionConfig {
+                address: to,
+                tls: tls_cfg,
+            },
+            self.format,
+        ))
+    }
 }
 
 fn init_tracing(verbose: u8) {
@@ -242,27 +283,12 @@ async fn run(
             if let Some(group_addr) = mesh {
                 send_mesh(group_addr, interface, v0, &event).await
             } else {
-                let to = target.to.ok_or_else(|| {
-                    "missing target address (pass --to, --mesh, or set `to` in config)".to_owned()
-                })?;
-                let tls_cfg = tls(
-                    target.server_name,
-                    target.ca,
+                let (config, format) = target.into_connection_config(
                     cert.or(file_cert),
                     key.or(file_key),
-                    target.p12,
-                    target.p12_pass,
+                    "missing target address (pass --to, --mesh, or set `to` in config)",
                 )?;
-                send_stream(
-                    ConnectionConfig {
-                        address: to,
-                        tls: tls_cfg,
-                    },
-                    &event,
-                    wait,
-                    target.format,
-                )
-                .await
+                send_stream(config, &event, wait, format).await
             }
         }
         Command::Chat {
@@ -274,37 +300,50 @@ async fn run(
             key,
             watch,
         } => {
-            let to = target.to.ok_or_else(|| {
-                "missing target address (pass --to or set `to` in config)".to_owned()
-            })?;
-            let tls_cfg = tls(
-                target.server_name,
-                target.ca,
+            let (config, format) = target.into_connection_config(
                 cert.or(file_cert),
                 key.or(file_key),
-                target.p12,
-                target.p12_pass,
+                "missing target address (pass --to or set `to` in config)",
             )?;
-            chat(
-                ConnectionConfig {
-                    address: to,
-                    tls: tls_cfg,
-                },
-                text,
-                room,
-                sender,
-                sender_uid,
-                watch,
-                target.format,
-            )
-            .await
+            chat(config, text, room, sender, sender_uid, watch, format).await
         }
         Command::Listen {
             bind,
+            mesh,
+            interface,
             cert,
             key,
             client_ca,
-        } => listen(bind, cert, key, client_ca, target.format).await,
+            filter_type,
+            filter_uid,
+            count,
+        } => {
+            let filter = EventFilter {
+                cot_type: filter_type,
+                uid: filter_uid,
+            };
+            if let Some(group_addr) = mesh {
+                listen_mesh(group_addr, interface, &filter, count, target.format).await
+            } else if let Some(bind_addr) = bind {
+                listen_bind(
+                    bind_addr,
+                    cert,
+                    key,
+                    client_ca,
+                    &filter,
+                    count,
+                    target.format,
+                )
+                .await
+            } else {
+                let (config, format) = target.into_connection_config(
+                    cert.or(file_cert),
+                    key.or(file_key),
+                    "specify --bind, --to, or --mesh for `otak listen`",
+                )?;
+                listen_connect(config, &filter, count, format).await
+            }
+        }
         Command::Mesh {
             join,
             send,
@@ -499,11 +538,64 @@ async fn send_stream(
     connection.close().await.map_err(|error| error.to_string())
 }
 
-async fn listen(
+struct EventFilter {
+    cot_type: Option<String>,
+    uid: Option<String>,
+}
+
+impl EventFilter {
+    fn matches(&self, event: &Event) -> bool {
+        if let Some(prefix) = self.cot_type.as_deref()
+            && !event.cot_type.starts_with(prefix)
+        {
+            return false;
+        }
+        if let Some(uid) = self.uid.as_deref()
+            && event.uid != uid
+        {
+            return false;
+        }
+        true
+    }
+}
+
+async fn print_stream(
+    connection: &mut otak_net::Connection,
+    filter: &EventFilter,
+    count: Option<u64>,
+    format: OutputFormat,
+) -> Result<(), String> {
+    let mut printed = 0_u64;
+    loop {
+        if let Some(limit) = count
+            && printed >= limit
+        {
+            return Ok(());
+        }
+        match tokio::time::timeout(std::time::Duration::from_secs(20), connection.next()).await {
+            Err(_) => {
+                connection.ping().await.map_err(|error| error.to_string())?;
+            }
+            Ok(Ok(payload)) => {
+                let event = payload.event();
+                if filter.matches(event) {
+                    println!("{}", format_event(event, format));
+                    printed += 1;
+                }
+            }
+            Ok(Err(otak_net::NetError::Closed)) => return Ok(()),
+            Ok(Err(error)) => return Err(error.to_string()),
+        }
+    }
+}
+
+async fn listen_bind(
     bind: SocketAddr,
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
     client_ca: Option<PathBuf>,
+    filter: &EventFilter,
+    count: Option<u64>,
     format: OutputFormat,
 ) -> Result<(), String> {
     debug!(bind = %bind, "listening for TAK stream");
@@ -525,13 +617,54 @@ async fn listen(
             .await
             .map_err(|error| error.to_string())?,
     };
+    print_stream(&mut connection, filter, count, format).await
+}
+
+async fn listen_connect(
+    config: ConnectionConfig,
+    filter: &EventFilter,
+    count: Option<u64>,
+    format: OutputFormat,
+) -> Result<(), String> {
+    debug!(address = %config.address, "connecting to TAK stream for listening");
+    let mut connection = otak_net::connect(&config)
+        .await
+        .map_err(|error| error.to_string())?;
+    print_stream(&mut connection, filter, count, format).await?;
+    connection.close().await.map_err(|error| error.to_string())
+}
+
+async fn listen_mesh(
+    group_addr: SocketAddrV4,
+    interface: Ipv4Addr,
+    filter: &EventFilter,
+    count: Option<u64>,
+    format: OutputFormat,
+) -> Result<(), String> {
+    debug!(group = %group_addr, "listening on UDP multicast mesh");
+    let socket = MeshSocket::bind(&MeshConfig {
+        group: *group_addr.ip(),
+        port: group_addr.port(),
+        interface,
+        ..MeshConfig::default()
+    })
+    .map_err(|error| error.to_string())?;
+    let mut printed = 0_u64;
     loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(20), connection.next()).await {
-            Err(_) => {
-                connection.ping().await.map_err(|error| error.to_string())?;
+        if let Some(limit) = count
+            && printed >= limit
+        {
+            return Ok(());
+        }
+        match socket.recv().await {
+            Ok((payload, _)) => {
+                let event = payload.event();
+                if filter.matches(event) {
+                    println!("{}", format_event(event, format));
+                    printed += 1;
+                }
             }
-            Ok(Ok(payload)) => println!("{}", format_event(payload.event(), format)),
-            Ok(Err(error)) => return Err(error.to_string()),
+            Err(error) => eprintln!("otak: dropped datagram: {error}"),
         }
     }
 }
