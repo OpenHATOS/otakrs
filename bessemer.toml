@@ -1,5 +1,5 @@
 target-level = 1
-fail-on = "never"
+fail-on = "error"
 
 [exempt]
 "cargo/license-dual" = "ADR-0010 establishes MIT as the project license."
