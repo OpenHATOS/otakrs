@@ -1,12 +1,19 @@
 //! `otak` command-line client.
 
-use clap::{Parser, Subcommand};
+mod config;
+mod output;
+
+use clap::{ArgAction, Parser, Subcommand};
+use config::FileConfig;
 use otak_cot::{CotTime, Event, Point, UNKNOWN};
 use otak_net::{ConnectionConfig, Identity, ServerTls, TlsConfig};
 use otak_proto::ProtocolVersion;
+use output::{OutputFormat, format_event};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use tracing::debug;
+use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
 #[command(
@@ -15,6 +22,30 @@ use std::process::ExitCode;
     about = "Send and receive CoT over TAK streams and mesh"
 )]
 struct Cli {
+    /// Path to a CLI configuration file.
+    #[arg(long, global = true, env = "OTAK_CONFIG")]
+    config: Option<PathBuf>,
+    /// Output format for printed events (`xml`, `json`, or `line`).
+    #[arg(short, long, global = true, value_enum)]
+    format: Option<OutputFormat>,
+    /// Increase diagnostic logging verbosity (`-v` info, `-vv` debug, `-vvv` trace).
+    #[arg(short, long, global = true, action = ArgAction::Count)]
+    verbose: u8,
+    /// Host:port of the target TAK server stream.
+    #[arg(long, global = true)]
+    to: Option<String>,
+    /// Name expected in the server certificate (defaults to the address host).
+    #[arg(long, global = true)]
+    server_name: Option<String>,
+    /// PEM CA certificate that signs the server certificate.
+    #[arg(long, global = true)]
+    ca: Option<PathBuf>,
+    /// PKCS#12 (.p12 / .pfx) client identity for mutual TLS.
+    #[arg(long, global = true)]
+    p12: Option<PathBuf>,
+    /// Passphrase for the PKCS#12 identity file.
+    #[arg(long, global = true)]
+    p12_pass: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -25,9 +56,6 @@ enum Command {
     Version,
     /// Send one event over a TCP or TLS stream.
     Send {
-        /// Host:port of the server stream.
-        #[arg(long)]
-        to: String,
         /// `CoT` XML file to send. Mutually exclusive with the coordinate options.
         #[arg(long, conflicts_with_all = ["uid", "cot_type", "lat", "lon"])]
         xml: Option<PathBuf>,
@@ -39,33 +67,18 @@ enum Command {
         lat: Option<f64>,
         #[arg(long, required_unless_present = "xml")]
         lon: Option<f64>,
-        /// Name expected in the server certificate (defaults to the address host).
-        #[arg(long)]
-        server_name: Option<String>,
-        /// PEM CA certificate that signs the server certificate.
-        #[arg(long)]
-        ca: Option<PathBuf>,
         /// PEM client certificate for mutual TLS.
-        #[arg(long, requires = "key")]
+        #[arg(long, requires = "key", conflicts_with = "p12")]
         cert: Option<PathBuf>,
         /// PEM client private key for mutual TLS.
-        #[arg(long, requires = "cert")]
+        #[arg(long, requires = "cert", conflicts_with = "p12")]
         key: Option<PathBuf>,
-        /// PKCS#12 (.p12 / .pfx) client identity for mutual TLS.
-        #[arg(long, conflicts_with_all = ["cert", "key"])]
-        p12: Option<PathBuf>,
-        /// Passphrase for the PKCS#12 identity file.
-        #[arg(long, requires = "p12", default_value = "")]
-        p12_pass: String,
         /// Seconds to wait for relayed events after sending.
         #[arg(long, default_value_t = 0)]
         wait: u64,
     },
     /// Send a `GeoChat` message and optionally print relayed chat.
     Chat {
-        /// Host:port of the server stream.
-        #[arg(long)]
-        to: String,
         /// Message text.
         #[arg(long)]
         text: String,
@@ -78,29 +91,17 @@ enum Command {
         /// Sender UID used for direct-message attribution.
         #[arg(long, default_value = "otak-cli")]
         sender_uid: String,
-        /// Name expected in the server certificate (defaults to the address host).
-        #[arg(long)]
-        server_name: Option<String>,
-        /// PEM CA certificate that signs the server certificate.
-        #[arg(long)]
-        ca: Option<PathBuf>,
         /// PEM client certificate for mutual TLS.
-        #[arg(long, requires = "key")]
+        #[arg(long, requires = "key", conflicts_with = "p12")]
         cert: Option<PathBuf>,
         /// PEM client private key for mutual TLS.
-        #[arg(long, requires = "cert")]
+        #[arg(long, requires = "cert", conflicts_with = "p12")]
         key: Option<PathBuf>,
-        /// PKCS#12 (.p12 / .pfx) client identity for mutual TLS.
-        #[arg(long, conflicts_with_all = ["cert", "key"])]
-        p12: Option<PathBuf>,
-        /// Passphrase for the PKCS#12 identity file.
-        #[arg(long, requires = "p12", default_value = "")]
-        p12_pass: String,
         /// Seconds to print relayed chat after sending.
         #[arg(long, default_value_t = 0)]
         watch: u64,
     },
-    /// Accept one stream connection and print received events as XML.
+    /// Accept one stream connection and print received events.
     Listen {
         /// Address to bind, e.g. 0.0.0.0:8087.
         #[arg(long)]
@@ -132,13 +133,61 @@ enum Command {
     },
 }
 
+struct ClientTarget {
+    to: Option<String>,
+    server_name: Option<String>,
+    ca: Option<PathBuf>,
+    p12: Option<PathBuf>,
+    p12_pass: Option<String>,
+    format: OutputFormat,
+}
+
+fn init_tracing(verbose: u8) {
+    let default_level = match verbose {
+        0 => "warn",
+        1 => "info",
+        2 => "debug",
+        _ => "trace",
+    };
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .try_init();
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    init_tracing(cli.verbose);
+
+    let file_config = match cli.config.as_deref() {
+        Some(path) => match FileConfig::load(path) {
+            Ok(cfg) => cfg,
+            Err(error) => {
+                eprintln!("otak: {error}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => FileConfig::default(),
+    };
+
+    let target = ClientTarget {
+        to: cli.to.or(file_config.to),
+        server_name: cli.server_name.or(file_config.server_name),
+        ca: cli.ca.or(file_config.ca),
+        p12: cli.p12.or(file_config.p12),
+        p12_pass: cli.p12_pass.or(file_config.p12_pass),
+        format: cli.format.or(file_config.format).unwrap_or_default(),
+    };
+    let file_cert = file_config.cert;
+    let file_key = file_config.key;
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");
-    match runtime.block_on(run(cli.command)) {
+    match runtime.block_on(run(cli.command, target, file_cert, file_key)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("otak: {error}");
@@ -147,71 +196,84 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(command: Command) -> Result<(), String> {
+async fn run(
+    command: Command,
+    target: ClientTarget,
+    file_cert: Option<PathBuf>,
+    file_key: Option<PathBuf>,
+) -> Result<(), String> {
     match command {
         Command::Version => {
             println!("otak {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Command::Send {
-            to,
             xml,
             uid,
             cot_type,
             lat,
             lon,
-            server_name,
-            ca,
             cert,
             key,
-            p12,
-            p12_pass,
             wait,
         } => {
+            let to = target.to.ok_or_else(|| {
+                "missing target address (pass --to or set `to` in config)".to_owned()
+            })?;
+            let tls_cfg = tls(
+                target.server_name,
+                target.ca,
+                cert.or(file_cert),
+                key.or(file_key),
+                target.p12,
+                target.p12_pass,
+            )?;
             send(
-                to,
+                ConnectionConfig {
+                    address: to,
+                    tls: tls_cfg,
+                },
                 xml,
                 uid,
                 cot_type,
                 lat,
                 lon,
-                server_name,
-                ca,
-                cert,
-                key,
-                p12,
-                p12_pass,
                 wait,
+                target.format,
             )
             .await
         }
         Command::Chat {
-            to,
             text,
             room,
             sender,
             sender_uid,
-            server_name,
-            ca,
             cert,
             key,
-            p12,
-            p12_pass,
             watch,
         } => {
+            let to = target.to.ok_or_else(|| {
+                "missing target address (pass --to or set `to` in config)".to_owned()
+            })?;
+            let tls_cfg = tls(
+                target.server_name,
+                target.ca,
+                cert.or(file_cert),
+                key.or(file_key),
+                target.p12,
+                target.p12_pass,
+            )?;
             chat(
-                to,
+                ConnectionConfig {
+                    address: to,
+                    tls: tls_cfg,
+                },
                 text,
                 room,
                 sender,
                 sender_uid,
-                server_name,
-                ca,
-                cert,
-                key,
-                p12,
-                p12_pass,
                 watch,
+                target.format,
             )
             .await
         }
@@ -220,13 +282,13 @@ async fn run(command: Command) -> Result<(), String> {
             cert,
             key,
             client_ca,
-        } => listen(bind, cert, key, client_ca).await,
+        } => listen(bind, cert, key, client_ca, target.format).await,
         Command::Mesh {
             join,
             send,
             count,
             v0,
-        } => mesh(join, send, count, v0).await,
+        } => mesh(join, send, count, v0, target.format).await,
     }
 }
 
@@ -242,47 +304,47 @@ fn tls(
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
     p12: Option<PathBuf>,
-    p12_pass: String,
-) -> Option<TlsConfig> {
+    p12_pass: Option<String>,
+) -> Result<Option<TlsConfig>, String> {
+    if p12.is_some() && (cert.is_some() || key.is_some()) {
+        return Err("cannot combine PKCS#12 (--p12) with PEM (--cert/--key) identity".into());
+    }
+    if p12_pass.is_some() && p12.is_none() {
+        return Err("--p12-pass requires --p12".into());
+    }
+    if cert.is_some() != key.is_some() {
+        return Err("--cert and --key must be provided together".into());
+    }
     if ca.is_none() && cert.is_none() && p12.is_none() {
-        return None;
+        return Ok(None);
     }
     let identity = if let Some(path) = p12 {
         Some(Identity::Pkcs12 {
             path,
-            passphrase: p12_pass,
+            passphrase: p12_pass.unwrap_or_default(),
         })
     } else if let (Some(cert_chain), Some(key)) = (cert, key) {
         Some(Identity::Pem { cert_chain, key })
     } else {
         None
     };
-    Some(TlsConfig {
+    Ok(Some(TlsConfig {
         server_name,
         ca,
         identity,
-    })
+    }))
 }
 
-#[expect(clippy::too_many_arguments, reason = "mirrors the send options")]
 async fn chat(
-    to: String,
+    config: ConnectionConfig,
     text: String,
     room: String,
     sender: String,
     sender_uid: String,
-    server_name: Option<String>,
-    ca: Option<PathBuf>,
-    cert: Option<PathBuf>,
-    key: Option<PathBuf>,
-    p12: Option<PathBuf>,
-    p12_pass: String,
     watch: u64,
+    format: OutputFormat,
 ) -> Result<(), String> {
-    let config = ConnectionConfig {
-        address: to,
-        tls: tls(server_name, ca, cert, key, p12, p12_pass),
-    };
+    debug!(address = %config.address, room = %room, "sending GeoChat");
     let now = CotTime::now().map_err(|error| error.to_string())?;
     let event = otak_cot::geochat::message(&room, &sender, &sender_uid, &text, now);
     let mut connection = otak_net::connect(&config)
@@ -305,7 +367,7 @@ async fn chat(
             let payload = payload.map_err(|error| error.to_string())?;
             let event = payload.into_event();
             if event.cot_type == "b-t-f" {
-                println!("{}", event.to_xml());
+                println!("{}", format_event(&event, format));
             }
         }
     }
@@ -314,19 +376,14 @@ async fn chat(
 
 #[expect(clippy::too_many_arguments, reason = "command options")]
 async fn send(
-    to: String,
+    config: ConnectionConfig,
     xml: Option<PathBuf>,
     uid: Option<String>,
     cot_type: Option<String>,
     lat: Option<f64>,
     lon: Option<f64>,
-    server_name: Option<String>,
-    ca: Option<PathBuf>,
-    cert: Option<PathBuf>,
-    key: Option<PathBuf>,
-    p12: Option<PathBuf>,
-    p12_pass: String,
     wait: u64,
+    format: OutputFormat,
 ) -> Result<(), String> {
     let event = if let Some(path) = xml {
         event_from_file(&path)?
@@ -344,8 +401,8 @@ async fn send(
             .build()
             .map_err(|error| error.to_string())?
     };
-    let tls = tls(server_name, ca, cert, key, p12, p12_pass);
-    let mut connection = otak_net::connect(&ConnectionConfig { address: to, tls })
+    debug!(address = %config.address, uid = %event.uid, "sending CoT event");
+    let mut connection = otak_net::connect(&config)
         .await
         .map_err(|error| error.to_string())?;
     connection
@@ -363,7 +420,7 @@ async fn send(
     if wait > 0 {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(wait);
         while let Ok(Ok(payload)) = tokio::time::timeout_at(deadline, connection.next()).await {
-            println!("{}", payload.event().to_xml());
+            println!("{}", format_event(payload.event(), format));
         }
     }
     connection.close().await.map_err(|error| error.to_string())
@@ -374,7 +431,9 @@ async fn listen(
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
     client_ca: Option<PathBuf>,
+    format: OutputFormat,
 ) -> Result<(), String> {
+    debug!(bind = %bind, "listening for TAK stream");
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|error| error.to_string())?;
@@ -398,13 +457,20 @@ async fn listen(
             Err(_) => {
                 connection.ping().await.map_err(|error| error.to_string())?;
             }
-            Ok(Ok(payload)) => println!("{}", payload.event().to_xml()),
+            Ok(Ok(payload)) => println!("{}", format_event(payload.event(), format)),
             Ok(Err(error)) => return Err(error.to_string()),
         }
     }
 }
 
-async fn mesh(join: SocketAddr, send: Option<PathBuf>, count: u64, v0: bool) -> Result<(), String> {
+async fn mesh(
+    join: SocketAddr,
+    send: Option<PathBuf>,
+    count: u64,
+    v0: bool,
+    format: OutputFormat,
+) -> Result<(), String> {
+    debug!(join = %join, "joining mesh");
     let socket = tokio::net::UdpSocket::bind(if join.is_ipv4() {
         "0.0.0.0:0"
     } else {
@@ -443,7 +509,7 @@ async fn mesh(join: SocketAddr, send: Option<PathBuf>, count: u64, v0: bool) -> 
             .map_err(|error| error.to_string())?;
         match otak_proto::mesh_decode(&buffer[..read]) {
             Ok(payload) => {
-                println!("{}", payload.event().to_xml());
+                println!("{}", format_event(payload.event(), format));
                 seen += 1;
             }
             Err(error) => eprintln!("otak: dropped datagram: {error}"),

@@ -21,13 +21,18 @@ pkg-fmt = "tgz"
 pkg-fmt = "zip"
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
 otak-net = { version = "0.1", path = "../../crates/otak-net" }
 otak-proto = { version = "0.1", path = "../../crates/otak-proto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
 
 [lints]
