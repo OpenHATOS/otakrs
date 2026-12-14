@@ -247,6 +247,7 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -265,6 +266,7 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -2727,6 +2729,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "otak-marti"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "quick-xml",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "otak-net"
 version = "0.1.0"
 dependencies = [
@@ -4513,6 +4529,7 @@ dependencies = [
  "tokio",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]

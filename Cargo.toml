@@ -4,6 +4,7 @@ members = [
     "apps/otak-map",
     "apps/otak-server",
     "crates/otak-cot",
+    "crates/otak-marti",
     "crates/otak-net",
     "crates/otak-pins",
     "crates/otak-pki",
