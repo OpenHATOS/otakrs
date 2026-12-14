@@ -50,10 +50,12 @@ jobs:
           New-Item -ItemType Directory -Path $name | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/otak.exe" "$name/otak.exe"
           Compress-Archive -Path "$name" -DestinationPath "$name.zip"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: otak-${{ matrix.target }}
-          path: otak-${{ matrix.target }}-*
+          path: |
+            otak-${{ matrix.target }}-*.tgz
+            otak-${{ matrix.target }}-*.zip
           if-no-files-found: error
 
   release:
@@ -64,6 +66,11 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Generate SHA-256 checksums
+        working-directory: dist
+        run: |
+          sha256sum otak-* > SHA256SUMS
+          sha256sum -c SHA256SUMS
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
