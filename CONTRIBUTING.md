@@ -15,4 +15,4 @@ Start with the [M0 plan](https://github.com/OpenHATOS/otakrs/wiki/Plan-M0-Core-P
 
 Run `just maturity` with Bessemer `0.1.2` to reproduce the CI maturity report. Level 1 is the enforced target; the CI job fails on error-severity findings.
 
-Use `cargo xtask dist <format>` (`tarball`, `deb`, `rpm`, `appimage`, or `oci`; pass `--dry-run` to preview commands) to build local CLI distribution artifacts.
+Use `cargo xtask dist <format>` (`tarball`, `deb`, `rpm`, `appimage`, or `oci`; pass `--dry-run` to preview commands) to build local CLI distribution artifacts. See [RELEASING.md](RELEASING.md) for release ownership, versioning, and tagging procedures.
