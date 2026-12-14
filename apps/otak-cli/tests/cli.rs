@@ -1,4 +1,7 @@
-use std::process::Command;
+use std::io::Write;
+use std::net::Ipv4Addr;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 fn binary() -> &'static str {
     env!("CARGO_BIN_EXE_otak")
@@ -144,4 +147,89 @@ async fn sends_fixture_to_a_plain_listener() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn sends_from_stdin_and_snapshots_line_output() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let server = tokio::spawn(async move {
+        let mut connection = otak_net::accept_plain(&listener).await.unwrap();
+        let payload = connection.next().await.unwrap();
+        connection.send(payload.event()).await.unwrap();
+    });
+
+    let xml = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/cot/atak_sa.xml"
+    ))
+    .unwrap();
+    let output = tokio::task::spawn_blocking(move || {
+        let mut child = Command::new(binary())
+            .args([
+                "send", "--to", &address, "--stdin", "--format", "line", "--wait", "1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(xml.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    })
+    .await
+    .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout.trim(),
+        "2026-12-11T17:00:00.000Z a-f-G-U-C ANDROID-35482910482910 (32.84069, -83.63240) [ALPHA-1]"
+    );
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn sends_over_udp_multicast_mesh() {
+    let receiver = otak_net::MeshSocket::bind(&otak_net::MeshConfig {
+        group: otak_net::DEFAULT_MESH_GROUP,
+        port: 0,
+        interface: Ipv4Addr::LOCALHOST,
+        ..otak_net::MeshConfig::default()
+    })
+    .unwrap();
+    let target = receiver.target().to_string();
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/cot/atak_sa.xml"
+    );
+
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(binary())
+            .args([
+                "send",
+                "--mesh",
+                &target,
+                "--interface",
+                "127.0.0.1",
+                "--xml",
+                fixture,
+            ])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    let (payload, _) = tokio::time::timeout(Duration::from_secs(2), receiver.recv())
+        .await
+        .expect("timed out waiting for CLI mesh datagram")
+        .unwrap();
+    assert_eq!(payload.event().uid, "ANDROID-35482910482910");
 }

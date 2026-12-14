@@ -6,10 +6,11 @@ mod output;
 use clap::{ArgAction, Parser, Subcommand};
 use config::FileConfig;
 use otak_cot::{CotTime, Event, Point, UNKNOWN};
-use otak_net::{ConnectionConfig, Identity, ServerTls, TlsConfig};
+use otak_net::{ConnectionConfig, Identity, MeshConfig, MeshSocket, ServerTls, TlsConfig};
 use otak_proto::ProtocolVersion;
 use output::{OutputFormat, format_event};
-use std::net::SocketAddr;
+use std::io::Read;
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use tracing::debug;
@@ -54,19 +55,34 @@ struct Cli {
 enum Command {
     /// Print the client version.
     Version,
-    /// Send one event over a TCP or TLS stream.
+    /// Send one event over a TCP, TLS, or UDP multicast mesh transport.
     Send {
-        /// `CoT` XML file to send. Mutually exclusive with the coordinate options.
-        #[arg(long, conflicts_with_all = ["uid", "cot_type", "lat", "lon"])]
+        /// `CoT` XML file to send (use `-` for stdin). Mutually exclusive with `--stdin` and coordinate flags.
+        #[arg(long, conflicts_with_all = ["stdin", "uid", "cot_type", "lat", "lon"])]
         xml: Option<PathBuf>,
-        #[arg(long, required_unless_present = "xml")]
+        /// Read `CoT` XML from standard input.
+        #[arg(long, conflicts_with_all = ["xml", "uid", "cot_type", "lat", "lon"])]
+        stdin: bool,
+        #[arg(long, required_unless_present_any = ["xml", "stdin"])]
         uid: Option<String>,
-        #[arg(long = "type", required_unless_present = "xml")]
+        #[arg(long = "type", required_unless_present_any = ["xml", "stdin"])]
         cot_type: Option<String>,
-        #[arg(long, required_unless_present = "xml")]
+        #[arg(long, required_unless_present_any = ["xml", "stdin"])]
         lat: Option<f64>,
-        #[arg(long, required_unless_present = "xml")]
+        #[arg(long, required_unless_present_any = ["xml", "stdin"])]
         lon: Option<f64>,
+        /// Optional callsign for events built from flags.
+        #[arg(long, conflicts_with_all = ["xml", "stdin"])]
+        callsign: Option<String>,
+        /// Send over IPv4 UDP multicast mesh (e.g. `239.2.3.1:6969`) instead of TCP/TLS.
+        #[arg(long, conflicts_with_all = ["to", "ca", "cert", "key", "p12", "p12_pass", "server_name"])]
+        mesh: Option<SocketAddrV4>,
+        /// Local IPv4 interface address for multicast mesh egress.
+        #[arg(long, default_value_t = Ipv4Addr::UNSPECIFIED, requires = "mesh")]
+        interface: Ipv4Addr,
+        /// Send mesh datagrams as v0 XML instead of TAK Protocol v1.
+        #[arg(long, requires = "mesh")]
+        v0: bool,
         /// PEM client certificate for mutual TLS.
         #[arg(long, requires = "key", conflicts_with = "p12")]
         cert: Option<PathBuf>,
@@ -209,39 +225,45 @@ async fn run(
         }
         Command::Send {
             xml,
+            stdin,
             uid,
             cot_type,
             lat,
             lon,
+            callsign,
+            mesh,
+            interface,
+            v0,
             cert,
             key,
             wait,
         } => {
-            let to = target.to.ok_or_else(|| {
-                "missing target address (pass --to or set `to` in config)".to_owned()
-            })?;
-            let tls_cfg = tls(
-                target.server_name,
-                target.ca,
-                cert.or(file_cert),
-                key.or(file_key),
-                target.p12,
-                target.p12_pass,
-            )?;
-            send(
-                ConnectionConfig {
-                    address: to,
-                    tls: tls_cfg,
-                },
-                xml,
-                uid,
-                cot_type,
-                lat,
-                lon,
-                wait,
-                target.format,
-            )
-            .await
+            let event = build_send_event(xml, stdin, uid, cot_type, lat, lon, callsign)?;
+            if let Some(group_addr) = mesh {
+                send_mesh(group_addr, interface, v0, &event).await
+            } else {
+                let to = target.to.ok_or_else(|| {
+                    "missing target address (pass --to, --mesh, or set `to` in config)".to_owned()
+                })?;
+                let tls_cfg = tls(
+                    target.server_name,
+                    target.ca,
+                    cert.or(file_cert),
+                    key.or(file_key),
+                    target.p12,
+                    target.p12_pass,
+                )?;
+                send_stream(
+                    ConnectionConfig {
+                        address: to,
+                        tls: tls_cfg,
+                    },
+                    &event,
+                    wait,
+                    target.format,
+                )
+                .await
+            }
         }
         Command::Chat {
             text,
@@ -374,33 +396,84 @@ async fn chat(
     connection.close().await.map_err(|error| error.to_string())
 }
 
-#[expect(clippy::too_many_arguments, reason = "command options")]
-async fn send(
-    config: ConnectionConfig,
+fn event_from_stdin() -> Result<Event, String> {
+    let mut xml = String::new();
+    std::io::stdin()
+        .read_to_string(&mut xml)
+        .map_err(|error| format!("stdin: {error}"))?;
+    Event::from_xml(&xml).map_err(|error| format!("stdin: {error}"))
+}
+
+fn build_send_event(
     xml: Option<PathBuf>,
+    stdin: bool,
     uid: Option<String>,
     cot_type: Option<String>,
     lat: Option<f64>,
     lon: Option<f64>,
+    callsign: Option<String>,
+) -> Result<Event, String> {
+    if stdin {
+        return event_from_stdin();
+    }
+    if let Some(path) = xml {
+        if path.as_os_str() == "-" {
+            return event_from_stdin();
+        }
+        return event_from_file(&path);
+    }
+    let time = CotTime::now().map_err(|error| error.to_string())?;
+    let mut event = Event::builder(&uid.unwrap_or_default(), &cot_type.unwrap_or_default())
+        .time(time)
+        .point(Point {
+            lat: lat.unwrap_or_default(),
+            lon: lon.unwrap_or_default(),
+            hae: UNKNOWN,
+            ce: UNKNOWN,
+            le: UNKNOWN,
+        })
+        .build()
+        .map_err(|error| error.to_string())?;
+    if let Some(callsign) = callsign {
+        event.detail.elements.push(otak_cot::Element {
+            name: "contact".into(),
+            attrs: vec![("callsign".into(), callsign)],
+            inner_xml: String::new(),
+        });
+    }
+    Ok(event)
+}
+
+async fn send_mesh(
+    group_addr: SocketAddrV4,
+    interface: Ipv4Addr,
+    v0: bool,
+    event: &Event,
+) -> Result<(), String> {
+    let version = if v0 {
+        ProtocolVersion::V0
+    } else {
+        ProtocolVersion::V1
+    };
+    let config = MeshConfig {
+        group: *group_addr.ip(),
+        port: group_addr.port(),
+        interface,
+        send_version: version,
+        multicast_loop: true,
+        ttl: 1,
+    };
+    debug!(target = %group_addr, uid = %event.uid, "sending CoT mesh datagram");
+    let socket = MeshSocket::bind(&config).map_err(|error| error.to_string())?;
+    socket.send(event).await.map_err(|error| error.to_string())
+}
+
+async fn send_stream(
+    config: ConnectionConfig,
+    event: &Event,
     wait: u64,
     format: OutputFormat,
 ) -> Result<(), String> {
-    let event = if let Some(path) = xml {
-        event_from_file(&path)?
-    } else {
-        let time = CotTime::now().map_err(|error| error.to_string())?;
-        Event::builder(&uid.unwrap_or_default(), &cot_type.unwrap_or_default())
-            .time(time)
-            .point(Point {
-                lat: lat.unwrap_or_default(),
-                lon: lon.unwrap_or_default(),
-                hae: UNKNOWN,
-                ce: UNKNOWN,
-                le: UNKNOWN,
-            })
-            .build()
-            .map_err(|error| error.to_string())?
-    };
     debug!(address = %config.address, uid = %event.uid, "sending CoT event");
     let mut connection = otak_net::connect(&config)
         .await
@@ -410,7 +483,7 @@ async fn send(
         .await
         .map_err(|error| error.to_string())?;
     connection
-        .send(&event)
+        .send(event)
         .await
         .map_err(|error| error.to_string())?;
     if wait == 0 {
