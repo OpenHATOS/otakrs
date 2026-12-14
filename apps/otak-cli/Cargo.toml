@@ -20,6 +20,26 @@ pkg-fmt = "tgz"
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-fmt = "zip"
 
+[package.metadata.deb]
+name = "otak"
+maintainer = "OpenHATOS Maintainers <maintainers@openhatos.org>"
+copyright = "2026, OpenHATOS Contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = "Command-line Cursor-on-Target (CoT) client for TAK TCP, TLS, and UDP multicast mesh transports."
+section = "net"
+priority = "optional"
+assets = [
+    ["target/release/otak", "usr/bin/otak", "755"],
+    ["LICENSE", "usr/share/doc/otak/LICENSE", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "otak"
+assets = [
+    { source = "target/release/otak", dest = "/usr/bin/otak", mode = "0755" },
+    { source = "LICENSE", dest = "/usr/share/doc/otak/LICENSE", mode = "0644" },
+]
+
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
 otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
