@@ -1,0 +1,21 @@
+[package]
+name = "otak-pki"
+description = "Keys, CSRs, certificate chain ordering, and PKCS#12 keystores for TAK enrollment"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+getrandom = { version = "0.4", features = ["sys_rng"] }
+p12-keystore = "0.1"
+rcgen = "0.14"
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "getrandom"] }
+rustls-pki-types = { version = "1.16", features = ["std"] }
+thiserror = "2"
+x509-parser = "0.17"
+
+[lints]
+workspace = true
