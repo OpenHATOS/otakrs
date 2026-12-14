@@ -204,6 +204,38 @@ enum Command {
         #[arg(long, requires = "cert", conflicts_with = "p12")]
         key: Option<PathBuf>,
     },
+    /// Build or inspect TAK data packages (`.zip`).
+    Datapkg {
+        #[command(subcommand)]
+        action: DatapkgCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum DatapkgCommand {
+    /// Build a TAK data package `.zip` with `MANIFEST/manifest.xml`.
+    Build {
+        /// Package UID stored in the manifest.
+        #[arg(long)]
+        uid: String,
+        /// Human-readable package name.
+        #[arg(long)]
+        name: String,
+        /// Output `.zip` file path.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Files to include in the package (repeatable).
+        #[arg(long = "file", required = true)]
+        files: Vec<PathBuf>,
+        /// Set `onReceiveDelete=true` in the manifest.
+        #[arg(long)]
+        on_receive_delete: bool,
+    },
+    /// Inspect an existing TAK data package `.zip`.
+    Inspect {
+        /// Path to the `.zip` data package.
+        path: PathBuf,
+    },
 }
 
 struct ClientTarget {
@@ -440,6 +472,7 @@ async fn run(
             )
             .await
         }
+        Command::Datapkg { action } => datapkg(action, target.format),
     }
 }
 
@@ -1000,4 +1033,78 @@ async fn probe(
         }
     }
     Ok(())
+}
+
+fn datapkg(action: DatapkgCommand, format: OutputFormat) -> Result<(), String> {
+    match action {
+        DatapkgCommand::Build {
+            uid,
+            name,
+            output,
+            files,
+            on_receive_delete,
+        } => {
+            let mut contents = Vec::with_capacity(files.len());
+            let mut entries = Vec::with_capacity(files.len());
+            for path in files {
+                let file_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| format!("invalid file name: {}", path.display()))?
+                    .to_owned();
+                let data =
+                    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+                contents.push(otak_datapkg::ContentEntry {
+                    zip_entry: file_name.clone(),
+                    ignore: false,
+                });
+                entries.push((file_name, data));
+            }
+            let pkg = otak_datapkg::DataPackage {
+                manifest: otak_datapkg::Manifest {
+                    uid,
+                    name,
+                    on_receive_delete,
+                    contents,
+                },
+                files: entries,
+            };
+            let bytes = pkg.write_zip().map_err(|error| error.to_string())?;
+            std::fs::write(&output, bytes)
+                .map_err(|error| format!("{}: {error}", output.display()))?;
+            println!("{}", output.display());
+            Ok(())
+        }
+        DatapkgCommand::Inspect { path } => {
+            let bytes =
+                std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let pkg =
+                otak_datapkg::DataPackage::read_zip(&bytes).map_err(|error| error.to_string())?;
+            if format == OutputFormat::Json {
+                let files: Vec<serde_json::Value> = pkg
+                    .files
+                    .iter()
+                    .map(|(name, data)| serde_json::json!({ "path": name, "bytes": data.len() }))
+                    .collect();
+                let payload = serde_json::json!({
+                    "uid": pkg.manifest.uid,
+                    "name": pkg.manifest.name,
+                    "on_receive_delete": pkg.manifest.on_receive_delete,
+                    "files": files,
+                });
+                let text =
+                    serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?;
+                println!("{text}");
+            } else {
+                println!(
+                    "uid={} name=\"{}\" on_receive_delete={}",
+                    pkg.manifest.uid, pkg.manifest.name, pkg.manifest.on_receive_delete
+                );
+                for (name, data) in &pkg.files {
+                    println!("  {name} ({} bytes)", data.len());
+                }
+            }
+            Ok(())
+        }
+    }
 }

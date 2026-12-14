@@ -43,6 +43,7 @@ assets = [
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
 otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
+otak-datapkg = { version = "0.1", path = "../../crates/otak-datapkg" }
 otak-net = { version = "0.1", path = "../../crates/otak-net" }
 otak-proto = { version = "0.1", path = "../../crates/otak-proto" }
 serde = { version = "1", features = ["derive"] }
