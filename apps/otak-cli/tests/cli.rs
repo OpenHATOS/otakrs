@@ -491,3 +491,164 @@ fn datapkg_build_and_inspect_roundtrip() {
     assert_eq!(parsed["files"][0]["path"], "sample.txt");
     assert_eq!(parsed["files"][0]["bytes"], 9);
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end enroll and mTLS stream test"
+)]
+async fn enroll_stores_p12_and_connects_over_mtls_stream() {
+    use axum::Router;
+    use axum::http::StatusCode;
+    use axum::routing::{get, post};
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use rcgen::{
+        BasicConstraints, CertificateParams, CertificateSigningRequestParams, DistinguishedName,
+        DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, SanType,
+    };
+    use std::sync::Arc;
+
+    // 1. Ephemeral CA + server certificate for the mTLS stream.
+    let ca_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut ca_params = CertificateParams::default();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let mut ca_dn = DistinguishedName::new();
+    ca_dn.push(DnType::CommonName, "OTAK-ENROLL-CA");
+    ca_params.distinguished_name = ca_dn;
+    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+    let ca_der = ca_cert.der().to_vec();
+    let issuer = Arc::new(Issuer::new(ca_params, ca_key));
+
+    let server_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut server_params = CertificateParams::new(vec!["localhost".to_owned()]).unwrap();
+    server_params
+        .subject_alt_names
+        .push(SanType::IpAddress(std::net::IpAddr::V4(
+            Ipv4Addr::LOCALHOST,
+        )));
+    server_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    let server_cert = server_params.signed_by(&server_key, &issuer).unwrap();
+
+    // 2. Mock Marti enrollment server signing incoming CSRs with the ephemeral CA.
+    let ca_b64 = STANDARD.encode(&ca_der);
+    let issuer_for_sign = Arc::clone(&issuer);
+    let app = Router::new()
+        .route(
+            "/Marti/api/tls/config",
+            get(|| async {
+                (
+                    StatusCode::OK,
+                    r#"<certificateConfig validityDays="30"><nameEntries><nameEntry name="O" value="OTAK"/></nameEntries></certificateConfig>"#,
+                )
+            }),
+        )
+        .route(
+            "/Marti/api/tls/signClient/v2",
+            post(move |body: String| {
+                let issuer = Arc::clone(&issuer_for_sign);
+                let ca_b64 = ca_b64.clone();
+                async move {
+                    let mut csr = CertificateSigningRequestParams::from_pem(&body).unwrap();
+                    csr.params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+                    let signed = csr.signed_by(&issuer).unwrap();
+                    let leaf_b64 = STANDARD.encode(signed.der().as_ref());
+                    (
+                        StatusCode::OK,
+                        format!(r#"{{"signedCert":"{leaf_b64}","ca0":"{ca_b64}"}}"#),
+                    )
+                }
+            }),
+        );
+
+    let marti_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let marti_addr = marti_listener.local_addr().unwrap();
+    let marti_server = tokio::spawn(async move {
+        axum::serve(marti_listener, app).await.unwrap();
+    });
+
+    // 3. Run `otak enroll` CLI.
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("creds");
+    let out_dir_arg = out_dir.to_str().unwrap().to_owned();
+    let marti_url = format!("http://{marti_addr}/Marti");
+    let enroll_out = tokio::task::spawn_blocking(move || {
+        Command::new(binary())
+            .args([
+                "enroll",
+                "--url",
+                &marti_url,
+                "--username",
+                "alice",
+                "--password",
+                "secret",
+                "--out-dir",
+                &out_dir_arg,
+                "--bundle-pass",
+                "testpass",
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(enroll_out.status.success(), "{enroll_out:?}");
+
+    let p12_path = out_dir.join("client.p12");
+    let ca_pem_path = out_dir.join("ca.pem");
+    assert!(p12_path.is_file());
+    assert!(out_dir.join("truststore.p12").is_file());
+    assert!(ca_pem_path.is_file());
+
+    // 4. Use the enrolled PKCS#12 identity + CA PEM to send CoT over an mTLS stream.
+    let server_cert_path = dir.path().join("server.pem");
+    let server_key_path = dir.path().join("server.key");
+    std::fs::write(&server_cert_path, server_cert.pem()).unwrap();
+    std::fs::write(&server_key_path, server_key.serialize_pem()).unwrap();
+
+    let stream_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stream_addr = stream_listener.local_addr().unwrap().to_string();
+    let server_tls = otak_net::ServerTls {
+        cert_chain: server_cert_path,
+        key: server_key_path,
+        client_ca: Some(ca_pem_path.clone()),
+    };
+    let stream_server = tokio::spawn(async move {
+        let mut conn = otak_net::accept(&stream_listener, &server_tls)
+            .await
+            .unwrap();
+        let payload = conn.next().await.unwrap();
+        assert_eq!(payload.event().uid, "ANDROID-35482910482910");
+    });
+
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/cot/atak_sa.xml"
+    );
+    let send_out = tokio::task::spawn_blocking(move || {
+        Command::new(binary())
+            .args([
+                "send",
+                "--to",
+                &stream_addr,
+                "--ca",
+                ca_pem_path.to_str().unwrap(),
+                "--p12",
+                p12_path.to_str().unwrap(),
+                "--p12-pass",
+                "testpass",
+                "--xml",
+                fixture,
+            ])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(send_out.status.success(), "{send_out:?}");
+
+    stream_server.await.unwrap();
+    marti_server.abort();
+}

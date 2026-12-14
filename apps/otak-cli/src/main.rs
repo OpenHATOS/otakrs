@@ -209,6 +209,33 @@ enum Command {
         #[command(subcommand)]
         action: DatapkgCommand,
     },
+    /// Enroll for a client certificate via Marti (`/Marti/api/tls/signClient/v2`) and store credentials.
+    Enroll {
+        /// Marti base URL (e.g. `https://tak.example:8446/Marti`).
+        #[arg(long)]
+        url: String,
+        /// Enrollment username (also used as the certificate CN).
+        #[arg(long)]
+        username: String,
+        /// Enrollment password.
+        #[arg(long, env = "OTAK_ENROLL_PASSWORD")]
+        password: String,
+        /// Client UID recorded against the issued certificate.
+        #[arg(long, default_value = "otak-cli")]
+        client_uid: String,
+        /// Directory where `client.p12`, `truststore.p12`, and `ca.pem` are written.
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Passphrase for generated PKCS#12 bundles.
+        #[arg(long, default_value = "atakatak")]
+        bundle_pass: String,
+        /// Key algorithm (`p256` or `rsa2048`).
+        #[arg(long, default_value = "p256")]
+        key_algo: String,
+        /// Request XML instead of JSON from `/api/tls/signClient/v2`.
+        #[arg(long)]
+        xml_response: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -473,6 +500,29 @@ async fn run(
             .await
         }
         Command::Datapkg { action } => datapkg(action, target.format),
+        Command::Enroll {
+            url,
+            username,
+            password,
+            client_uid,
+            out_dir,
+            bundle_pass,
+            key_algo,
+            xml_response,
+        } => {
+            enroll(
+                url,
+                username,
+                password,
+                client_uid,
+                out_dir,
+                bundle_pass,
+                key_algo,
+                xml_response,
+                target.format,
+            )
+            .await
+        }
     }
 }
 
@@ -1107,4 +1157,130 @@ fn datapkg(action: DatapkgCommand, format: OutputFormat) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "enroll command flow"
+)]
+async fn enroll(
+    url: String,
+    username: String,
+    password: String,
+    client_uid: String,
+    out_dir: PathBuf,
+    bundle_pass: String,
+    key_algo: String,
+    xml_response: bool,
+    format: OutputFormat,
+) -> Result<(), String> {
+    use base64::Engine as _;
+
+    let algo = match key_algo.as_str() {
+        "p256" => otak_pki::KeyAlgorithm::P256,
+        "rsa2048" => otak_pki::KeyAlgorithm::Rsa2048,
+        other => {
+            return Err(format!(
+                "unsupported --key-algo `{other}` (expected p256 or rsa2048)"
+            ));
+        }
+    };
+    let client = otak_marti::MartiClient::new(
+        url,
+        otak_marti::Auth::Basic {
+            username: username.clone(),
+            password,
+        },
+    );
+    let cert_cfg = client
+        .tls_config()
+        .await
+        .map_err(|error| error.to_string())?;
+    let org = cert_cfg
+        .name_entries
+        .iter()
+        .find(|entry| entry.name == "O")
+        .map(|entry| entry.value.as_str());
+
+    let key_pair = otak_pki::ClientKeyPair::generate(algo).map_err(|error| error.to_string())?;
+    let csr = key_pair
+        .create_csr(&username, org)
+        .map_err(|error| error.to_string())?;
+
+    let resp_format = if xml_response {
+        otak_marti::EnrollmentFormat::Xml
+    } else {
+        otak_marti::EnrollmentFormat::Json
+    };
+    let signed = client
+        .sign_client_v2(
+            csr.pem(),
+            &client_uid,
+            Some(env!("CARGO_PKG_VERSION")),
+            resp_format,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+
+    std::fs::create_dir_all(&out_dir).map_err(|error| format!("{}: {error}", out_dir.display()))?;
+
+    let p12_path = out_dir.join("client.p12");
+    let p12_bytes = otak_pki::write_identity_pkcs12(
+        &username,
+        key_pair.private_key_der(),
+        signed.full_chain_der(),
+        &bundle_pass,
+    )
+    .map_err(|error| error.to_string())?;
+    std::fs::write(&p12_path, p12_bytes)
+        .map_err(|error| format!("{}: {error}", p12_path.display()))?;
+
+    let mut truststore_path = None;
+    let mut ca_pem_path = None;
+    if !signed.ca_chain_der.is_empty() {
+        let ts_path = out_dir.join("truststore.p12");
+        let ts_bytes = otak_pki::write_truststore_pkcs12(&signed.ca_chain_der, &bundle_pass)
+            .map_err(|error| error.to_string())?;
+        std::fs::write(&ts_path, ts_bytes)
+            .map_err(|error| format!("{}: {error}", ts_path.display()))?;
+        truststore_path = Some(ts_path);
+
+        let pem_path = out_dir.join("ca.pem");
+        let mut pem = String::new();
+        for der in &signed.ca_chain_der {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(der);
+            pem.push_str("-----BEGIN CERTIFICATE-----\n");
+            for chunk in b64.as_bytes().chunks(64) {
+                if let Ok(line) = std::str::from_utf8(chunk) {
+                    pem.push_str(line);
+                    pem.push('\n');
+                }
+            }
+            pem.push_str("-----END CERTIFICATE-----\n");
+        }
+        std::fs::write(&pem_path, pem)
+            .map_err(|error| format!("{}: {error}", pem_path.display()))?;
+        ca_pem_path = Some(pem_path);
+    }
+
+    if format == OutputFormat::Json {
+        let payload = serde_json::json!({
+            "client_p12": p12_path,
+            "truststore_p12": truststore_path,
+            "ca_pem": ca_pem_path,
+            "validity_days": cert_cfg.validity_days,
+        });
+        let text = serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?;
+        println!("{text}");
+    } else {
+        println!("enrolled identity: {}", p12_path.display());
+        if let Some(ts) = &truststore_path {
+            println!("truststore: {}", ts.display());
+        }
+        if let Some(ca) = &ca_pem_path {
+            println!("ca pem: {}", ca.display());
+        }
+    }
+    Ok(())
 }
