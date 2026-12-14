@@ -231,10 +231,10 @@ impl App {
         match msg {
             Message::Sync => {
                 self.live.prune(jiff::Timestamp::now().as_millisecond());
-                if let Some(uid) = &self.conversation {
-                    if !self.live.units.contains_key(uid) {
-                        self.conversation = None;
-                    }
+                if let Some(uid) = &self.conversation
+                    && !self.live.units.contains_key(uid)
+                {
+                    self.conversation = None;
                 }
                 return self.sync();
             }

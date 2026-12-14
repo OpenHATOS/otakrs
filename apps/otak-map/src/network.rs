@@ -98,10 +98,8 @@ impl Network {
     pub async fn tile(&self, key: Tile, refresh: bool) -> Result<TileImage, Error> {
         let Tile(z, x, y) = key;
         let file = self.cache.join(format!("{z}-{x}-{y}.png"));
-        if !refresh {
-            if let Some(tile) = cached(&file).await {
-                return Ok(tile);
-            }
+        if !refresh && let Some(tile) = cached(&file).await {
+            return Ok(tile);
         }
         if self.cache_only {
             return Err("Tile not cached".into());

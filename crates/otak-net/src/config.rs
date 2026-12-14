@@ -59,11 +59,40 @@ pub struct TlsConfig {
     pub identity: Option<Identity>,
 }
 
-/// PEM encoded client certificate chain and key.
-#[derive(Debug, Clone)]
-pub struct Identity {
-    pub cert_chain: PathBuf,
-    pub key: PathBuf,
+/// Client certificate chain and private key for mutual TLS.
+#[derive(Clone)]
+pub enum Identity {
+    /// PEM-encoded certificate chain and private key files.
+    Pem {
+        /// Path to the PEM certificate chain file.
+        cert_chain: PathBuf,
+        /// Path to the PEM private key file.
+        key: PathBuf,
+    },
+    /// PKCS#12 (`.p12` / `.pfx`) keystore file and passphrase.
+    Pkcs12 {
+        /// Path to the PKCS#12 keystore file.
+        path: PathBuf,
+        /// Passphrase protecting the keystore.
+        passphrase: String,
+    },
+}
+
+impl std::fmt::Debug for Identity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Pem { cert_chain, key } => f
+                .debug_struct("Pem")
+                .field("cert_chain", cert_chain)
+                .field("key", key)
+                .finish(),
+            Self::Pkcs12 { path, .. } => f
+                .debug_struct("Pkcs12")
+                .field("path", path)
+                .field("passphrase", &"<redacted>")
+                .finish(),
+        }
+    }
 }
 
 /// Server-side TLS material.

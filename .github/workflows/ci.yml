@@ -23,7 +23,7 @@ jobs:
       - run: just rust deny
 
   msrv:
-    name: MSRV (Rust 1.85)
+    name: MSRV (Rust 1.88)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,7 +32,7 @@ jobs:
       - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
         with:
           tool: just@1.59.0
-      - run: rustup toolchain install 1.85.0 --profile minimal
+      - run: rustup toolchain install 1.88.0 --profile minimal
       - run: just msrv
 
   api:

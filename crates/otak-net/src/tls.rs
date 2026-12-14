@@ -1,7 +1,9 @@
 use crate::config::{Identity, ServerTls, TlsConfig};
 use crate::error::NetError;
 use rustls::RootCertStore;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
+use rustls::pki_types::{
+    CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, pem::PemObject,
+};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -43,13 +45,49 @@ fn roots(path: Option<&Path>) -> Result<RootCertStore, NetError> {
     Ok(store)
 }
 
+fn pkcs12_identity(
+    path: &Path,
+    passphrase: &str,
+) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), NetError> {
+    let bytes = std::fs::read(path)
+        .map_err(|err| NetError::Certificate(format!("{}: {err}", path.display())))?;
+    let keystore =
+        p12_keystore::KeyStore::from_pkcs12(&bytes, passphrase).map_err(|err| match err {
+            p12_keystore::error::Error::MacError(_)
+            | p12_keystore::error::Error::UnpadError
+            | p12_keystore::error::Error::Pkcs5Error(_) => {
+                NetError::Certificate(format!("{}: invalid PKCS#12 passphrase", path.display()))
+            }
+            other => NetError::Certificate(format!("{}: {other}", path.display())),
+        })?;
+    let Some((_, chain)) = keystore.private_key_chain() else {
+        return Err(NetError::Certificate(format!(
+            "{}: PKCS#12 bundle contains no client certificate and private key",
+            path.display()
+        )));
+    };
+    if chain.chain().is_empty() {
+        return Err(NetError::Certificate(format!(
+            "{}: PKCS#12 bundle contains no client certificate and private key",
+            path.display()
+        )));
+    }
+    let certs = chain
+        .chain()
+        .iter()
+        .map(|cert| CertificateDer::from(cert.as_der().to_vec()))
+        .collect();
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(chain.key().to_vec()));
+    Ok((certs, key))
+}
+
 fn identity_pair(
     identity: &Identity,
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), NetError> {
-    Ok((
-        certificates(&identity.cert_chain)?,
-        private_key(&identity.key)?,
-    ))
+    match identity {
+        Identity::Pem { cert_chain, key } => Ok((certificates(cert_chain)?, private_key(key)?)),
+        Identity::Pkcs12 { path, passphrase } => pkcs12_identity(path, passphrase),
+    }
 }
 
 pub(crate) fn client(config: &TlsConfig) -> Result<Arc<rustls::ClientConfig>, NetError> {

@@ -91,7 +91,7 @@ fn connection() -> Option<ConnectionConfig> {
         server_name: env::var("OTAK_TAK_SERVER_NAME").ok(),
         ca,
         identity: match (cert, key) {
-            (Some(cert_chain), Some(key)) => Some(Identity { cert_chain, key }),
+            (Some(cert_chain), Some(key)) => Some(Identity::Pem { cert_chain, key }),
             _ => None,
         },
     });
@@ -154,25 +154,25 @@ pub async fn send_event(event: Event) -> Result<(), String> {
 pub fn feed() -> impl iced::futures::Stream<Item = Message> {
     iced::stream::channel(64, |mut output| async move {
         loop {
-            if let Some(config) = connection() {
-                if let Ok(mut connection) = otak_net::connect(&config).await {
-                    let _ = connection.handshake(Duration::from_millis(900)).await;
-                    let _ = connection.send(&self_marker()).await;
-                    loop {
-                        match connection.next().await {
-                            Ok(payload) => {
-                                if output
-                                    .send(Message::Live(Box::new(payload.into_event())))
-                                    .await
-                                    .is_err()
-                                {
-                                    return;
-                                }
+            if let Some(config) = connection()
+                && let Ok(mut connection) = otak_net::connect(&config).await
+            {
+                let _ = connection.handshake(Duration::from_millis(900)).await;
+                let _ = connection.send(&self_marker()).await;
+                loop {
+                    match connection.next().await {
+                        Ok(payload) => {
+                            if output
+                                .send(Message::Live(Box::new(payload.into_event())))
+                                .await
+                                .is_err()
+                            {
+                                return;
                             }
-                            Err(_) => break,
                         }
-                        let _ = connection.ping().await;
+                        Err(_) => break,
                     }
+                    let _ = connection.ping().await;
                 }
             }
             tokio::time::sleep(Duration::from_secs(3)).await;

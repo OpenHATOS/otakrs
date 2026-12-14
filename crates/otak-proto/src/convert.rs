@@ -164,11 +164,11 @@ pub fn to_tak_message(event: &Event) -> Result<TakMessage, ConvertError> {
     let mut xml = String::new();
     let mut typed = Typed::default();
     for element in &event.detail.elements {
-        if counts.get(element.name.as_str()) == Some(&1) {
-            if let Some(value) = promote(element) {
-                merge(&mut typed, value);
-                continue;
-            }
+        if counts.get(element.name.as_str()) == Some(&1)
+            && let Some(value) = promote(element)
+        {
+            merge(&mut typed, value);
+            continue;
         }
         xml.push_str(&element.to_xml());
     }
