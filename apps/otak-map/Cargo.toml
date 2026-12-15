@@ -8,6 +8,32 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[package.metadata.deb]
+name = "otak-map"
+maintainer = "OpenHATOS Maintainers <maintainers@openhatos.org>"
+copyright = "2026, OpenHATOS Contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = "Iced desktop tactical map for Cursor-on-Target (CoT) pins, lines, polygons, and live units."
+section = "net"
+priority = "optional"
+assets = [
+    ["target/release/otak-map", "usr/bin/otak-map", "755"],
+    ["packaging/linux/io.github.openhatos.Otak.desktop", "usr/share/applications/io.github.openhatos.Otak.desktop", "644"],
+    ["packaging/linux/io.github.openhatos.Otak.metainfo.xml", "usr/share/metainfo/io.github.openhatos.Otak.metainfo.xml", "644"],
+    ["packaging/linux/otak.svg", "usr/share/icons/hicolor/scalable/apps/io.github.openhatos.Otak.svg", "644"],
+    ["LICENSE", "usr/share/doc/otak-map/LICENSE", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "otak-map"
+assets = [
+    { source = "target/release/otak-map", dest = "/usr/bin/otak-map", mode = "0755" },
+    { source = "packaging/linux/io.github.openhatos.Otak.desktop", dest = "/usr/share/applications/io.github.openhatos.Otak.desktop", mode = "0644" },
+    { source = "packaging/linux/io.github.openhatos.Otak.metainfo.xml", dest = "/usr/share/metainfo/io.github.openhatos.Otak.metainfo.xml", mode = "0644" },
+    { source = "packaging/linux/otak.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.openhatos.Otak.svg", mode = "0644" },
+    { source = "LICENSE", dest = "/usr/share/doc/otak-map/LICENSE", mode = "0644" },
+]
+
 [lints]
 workspace = true
 

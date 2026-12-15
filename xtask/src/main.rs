@@ -18,6 +18,10 @@ enum DistFormat {
     TuiRpm,
     TuiAppImage,
     TuiOci,
+    MapDeb,
+    MapRpm,
+    MapAppImage,
+    MapFlatpak,
 }
 
 impl DistFormat {
@@ -35,8 +39,12 @@ impl DistFormat {
             "tui-rpm" => Ok(Self::TuiRpm),
             "tui-appimage" => Ok(Self::TuiAppImage),
             "tui-oci" => Ok(Self::TuiOci),
+            "map-deb" => Ok(Self::MapDeb),
+            "map-rpm" => Ok(Self::MapRpm),
+            "map-appimage" => Ok(Self::MapAppImage),
+            "map-flatpak" => Ok(Self::MapFlatpak),
             other => Err(format!(
-                "unknown dist format `{other}` (expected tarball, deb, rpm, appimage, oci, server-*, or tui-*)"
+                "unknown dist format `{other}` (expected tarball, deb, rpm, appimage, oci, server-*, tui-*, or map-*)"
             )),
         }
     }
@@ -143,6 +151,73 @@ fn plan(format: DistFormat) -> Vec<Step> {
         DistFormat::TuiDeb | DistFormat::TuiRpm | DistFormat::TuiAppImage | DistFormat::TuiOci => {
             plan_tui(format)
         }
+        DistFormat::MapDeb
+        | DistFormat::MapRpm
+        | DistFormat::MapAppImage
+        | DistFormat::MapFlatpak => plan_map(format),
+    }
+}
+
+fn plan_map(format: DistFormat) -> Vec<Step> {
+    match format {
+        DistFormat::MapDeb => vec![Step::new(
+            "cargo",
+            &[
+                "deb",
+                "--locked",
+                "-p",
+                "otak-map",
+                "--output",
+                "target/dist",
+            ],
+        )],
+        DistFormat::MapRpm => vec![
+            Step::new(
+                "cargo",
+                &["build", "--locked", "--release", "-p", "otak-map"],
+            ),
+            Step::new(
+                "cargo",
+                &["generate-rpm", "-p", "apps/otak-map", "-o", "target/dist"],
+            ),
+        ],
+        DistFormat::MapAppImage => vec![
+            Step::new(
+                "cargo",
+                &["build", "--locked", "--release", "-p", "otak-map"],
+            ),
+            Step::new(
+                "linuxdeploy",
+                &[
+                    "--appdir",
+                    "target/dist/otak-map.AppDir",
+                    "--executable",
+                    "target/release/otak-map",
+                    "--desktop-file",
+                    "packaging/linux/io.github.openhatos.Otak.desktop",
+                    "--icon-file",
+                    "packaging/linux/otak.svg",
+                    "--output",
+                    "appimage",
+                ],
+            ),
+        ],
+        DistFormat::MapFlatpak => vec![
+            Step::new(
+                "flatpak-cargo-generator",
+                &["Cargo.lock", "-o", "packaging/flatpak/cargo-sources.json"],
+            ),
+            Step::new(
+                "flatpak-builder",
+                &[
+                    "--force-clean",
+                    "--repo=target/dist/flatpak-repo",
+                    "target/dist/flatpak-build",
+                    "packaging/flatpak/io.github.openhatos.Otak.yml",
+                ],
+            ),
+        ],
+        _ => unreachable!("non-map format passed to plan_map"),
     }
 }
 
@@ -345,6 +420,10 @@ mod tests {
             "tui-rpm",
             "tui-appimage",
             "tui-oci",
+            "map-deb",
+            "map-rpm",
+            "map-appimage",
+            "map-flatpak",
         ] {
             let args = vec!["dist".into(), format.into(), "--dry-run".into()];
             run_args(&args).unwrap();
@@ -357,7 +436,10 @@ mod tests {
         for rel in [
             "packaging/linux/otak.desktop",
             "packaging/linux/otak-tui.desktop",
+            "packaging/linux/io.github.openhatos.Otak.desktop",
+            "packaging/linux/io.github.openhatos.Otak.metainfo.xml",
             "packaging/linux/otak.svg",
+            "packaging/flatpak/io.github.openhatos.Otak.yml",
             "packaging/oci/Dockerfile.otak",
             "packaging/oci/Dockerfile.otak-server",
             "packaging/oci/Dockerfile.otak-tui",

@@ -1,0 +1,33 @@
+id: io.github.openhatos.Otak
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: otak-map
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/otak-map/cargo
+
+modules:
+  - name: otak-map
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --locked -p otak-map
+      - install -Dm755 target/release/otak-map /app/bin/otak-map
+      - install -Dm644 packaging/linux/io.github.openhatos.Otak.desktop /app/share/applications/io.github.openhatos.Otak.desktop
+      - install -Dm644 packaging/linux/io.github.openhatos.Otak.metainfo.xml /app/share/metainfo/io.github.openhatos.Otak.metainfo.xml
+      - install -Dm644 packaging/linux/otak.svg /app/share/icons/hicolor/scalable/apps/io.github.openhatos.Otak.svg
+    sources:
+      - type: dir
+        path: ../..
+      - cargo-sources.json
