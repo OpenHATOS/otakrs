@@ -51,6 +51,12 @@ impl Viewport {
     pub fn center(&mut self, pin: Pin) {
         (self.x, self.y) = project(pin.lat, pin.lon);
     }
+    pub fn center_vertex(&mut self, v: Vertex) {
+        (self.x, self.y) = project(v.lat, v.lon);
+    }
+    pub fn center_lat(self) -> f64 {
+        (PI - TAU * self.y).sinh().atan().to_degrees()
+    }
     pub fn pan(&mut self, delta: Vector) {
         self.x = (self.x - f64::from(delta.x) / self.scale()).rem_euclid(1.);
         self.y = (self.y - f64::from(delta.y) / self.scale()).clamp(0., 1.);
@@ -253,6 +259,12 @@ impl canvas::Program<Message> for App {
                     }
                 })
             }
+            canvas::Event::Mouse(CursorMoved { .. }) => {
+                return (
+                    Status::Ignored,
+                    Some(Message::CursorMoved(here.and_then(|p| self.map.vertex(p)))),
+                );
+            }
             canvas::Event::Mouse(ButtonReleased(Left)) if drag.start.take().is_some() => {
                 if drag.moving {
                     None
@@ -298,6 +310,9 @@ impl canvas::Program<Message> for App {
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
+        if self.show_grid {
+            draw_grid(self.map, &mut frame, bounds);
+        }
         for (i, feature) in self.features.iter().enumerate() {
             if let Feature::Drawing(drawing) = feature {
                 self.map.draw_path(
@@ -393,6 +408,48 @@ impl canvas::Program<Message> for App {
             true,
         );
         vec![frame.into_geometry()]
+    }
+}
+
+fn draw_grid(map: Viewport, frame: &mut Frame, bounds: Rectangle) {
+    let step = match map.zoom {
+        0..=5 => 10.0,
+        6..=9 => 1.0,
+        10..=13 => 0.1,
+        _ => 0.01,
+    };
+    let (Some(nw), Some(se)) = (
+        map.vertex(Point::ORIGIN),
+        map.vertex(Point::new(bounds.width, bounds.height)),
+    ) else {
+        return;
+    };
+    let stroke = canvas::Stroke::default()
+        .with_width(1.0)
+        .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.28));
+    let lat_min = (se.lat.min(nw.lat) / step).floor() * step;
+    let lat_max = (se.lat.max(nw.lat) / step).ceil() * step;
+    let mut lat = lat_min;
+    while lat <= lat_max && lat <= 85.0 {
+        if lat >= -85.0
+            && let Some(p) = map.positions(Vertex { lat, lon: nw.lon }).next()
+        {
+            let line = Path::line(Point::new(0., p.y), Point::new(bounds.width, p.y));
+            frame.stroke(&line, stroke);
+        }
+        lat += step;
+    }
+    let lon_min = (nw.lon.min(se.lon) / step).floor() * step;
+    let lon_max = (nw.lon.max(se.lon) / step).ceil() * step;
+    let mut lon = lon_min;
+    while lon <= lon_max && lon <= 180.0 {
+        if lon >= -180.0
+            && let Some(p) = map.positions(Vertex { lat: nw.lat, lon }).next()
+        {
+            let line = Path::line(Point::new(p.x, 0.), Point::new(p.x, bounds.height));
+            frame.stroke(&line, stroke);
+        }
+        lon += step;
     }
 }
 
