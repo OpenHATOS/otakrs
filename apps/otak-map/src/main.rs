@@ -1,6 +1,7 @@
 mod chat;
 #[allow(dead_code)]
 mod connections;
+mod coords;
 mod editor;
 #[allow(dead_code)]
 mod inspector;
@@ -94,6 +95,11 @@ enum Message {
     DeleteSelected,
     DropRangeRing,
     CycleStyle,
+    CursorMoved(Option<Vertex>),
+    CycleCoordFormat,
+    ToggleGrid,
+    GotoInput(String),
+    SubmitGoto,
 }
 
 struct App {
@@ -121,6 +127,10 @@ struct App {
     inspect_lat: String,
     inspect_lon: String,
     style_index: usize,
+    coord_format: coords::CoordFormat,
+    cursor_pos: Option<Vertex>,
+    show_grid: bool,
+    goto_input: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +204,10 @@ impl App {
             inspect_lat: String::new(),
             inspect_lon: String::new(),
             style_index: 0,
+            coord_format: coords::CoordFormat::Dd,
+            cursor_pos: None,
+            show_grid: false,
+            goto_input: String::new(),
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -527,6 +541,29 @@ impl App {
                 self.selected = index;
                 self.map.center(self.features[index].anchor());
             }
+            Message::CursorMoved(pos) => {
+                self.cursor_pos = pos;
+                return Task::none();
+            }
+            Message::CycleCoordFormat => {
+                self.coord_format = self.coord_format.next();
+                return Task::none();
+            }
+            Message::ToggleGrid => {
+                self.show_grid = !self.show_grid;
+                return Task::none();
+            }
+            Message::GotoInput(val) => {
+                self.goto_input = val;
+                return Task::none();
+            }
+            Message::SubmitGoto => {
+                if let Some(vertex) = coords::parse_coord(&self.goto_input) {
+                    self.map.center_vertex(vertex);
+                } else {
+                    return Task::none();
+                }
+            }
         }
         let visible: HashSet<_> = self.map.tiles().map(|(key, _)| key).collect();
         self.tiles.retain(|key, _| visible.contains(key));
@@ -793,6 +830,7 @@ impl App {
             .into()
     }
 
+    #[expect(clippy::too_many_lines, reason = "top toolbar layout")]
     fn header(&self) -> Element<'_, Message> {
         let base = if self.send_failed {
             "Send failed"
@@ -848,6 +886,17 @@ impl App {
             )))
             .style(button::secondary)
             .on_press(Message::CycleStyle),
+            button("Grid")
+                .style(if self.show_grid {
+                    button::primary
+                } else {
+                    button::secondary
+                })
+                .on_press(Message::ToggleGrid),
+            text_input("Go to lat, lon", &self.goto_input)
+                .on_input(Message::GotoInput)
+                .on_submit(Message::SubmitGoto)
+                .width(140),
             horizontal_space()
         ]
         .spacing(10)
@@ -940,8 +989,20 @@ impl App {
             footer = footer
                 .push(text("Click to drop a pin   ·   Drag to pan   ·   Scroll to zoom").size(15));
         }
+        let coord_readout = self.cursor_pos.map_or_else(
+            || "—".to_owned(),
+            |v| coords::format_coord(v.lat, v.lon, self.coord_format),
+        );
+        let scale_label = coords::scale_bar_label(self.map.center_lat(), self.map.zoom, 100.0);
         footer = footer
             .push(horizontal_space())
+            .push(
+                button(text(self.coord_format.label()).size(12))
+                    .style(button::secondary)
+                    .on_press(Message::CycleCoordFormat),
+            )
+            .push(text(coord_readout).size(13))
+            .push(text(format!("Scale: {scale_label}")).size(13))
             .push(text("© OpenStreetMap contributors").size(14));
         container(column![self.header(), surface, footer]).into()
     }
