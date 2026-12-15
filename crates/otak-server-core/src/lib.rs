@@ -4,6 +4,7 @@ pub mod ca;
 pub mod config;
 pub mod enroll;
 pub mod marti;
+pub mod otak_api;
 pub mod router;
 pub mod store;
 pub mod web_auth;
@@ -16,6 +17,7 @@ pub use marti::{
     MartiState, ServerVersionConfig, ServerVersionInfo, SubscriptionLiteDto, fileshare_event,
     marti_router, sha256_hex,
 };
+pub use otak_api::{OtakApiConfig, otak_api_router};
 pub use router::{CotRouter, RouteReport, RouterConfig, SlowClientPolicy};
 pub use store::{
     CoreError, EVENTS_TABLE, Group, GroupDirection, IDS_TABLE, SCHEMA_VERSION, ServerStore,
