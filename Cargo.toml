@@ -18,12 +18,6 @@ members = [
 ]
 resolver = "3"
 
-# Iced 0.13 patches: drop the unused GPU backend, and keep damage grouping
-# total when a rectangle holds NaN (issue #174). Remove both on upgrade.
-[patch.crates-io]
-iced_graphics = { path = "crates/iced_graphics" }
-iced_renderer = { path = "crates/iced_renderer" }
-
 [workspace.package]
 edition = "2024"
 rust-version = "1.88"

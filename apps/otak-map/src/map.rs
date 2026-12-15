@@ -6,7 +6,7 @@
 use crate::{App, Message};
 use iced::{
     Color, Point, Rectangle, Renderer, Size, Theme, Vector, mouse,
-    widget::canvas::{self, Frame, Geometry, Path, event::Status},
+    widget::canvas::{self, Action, Frame, Geometry, Path},
 };
 use otak_cot::{Feature, Kind, Pin, Vertex};
 use std::f64::consts::{PI, TAU};
@@ -240,10 +240,10 @@ impl canvas::Program<Message> for App {
     fn update(
         &self,
         drag: &mut Drag,
-        event: canvas::Event,
+        event: &canvas::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
-    ) -> (Status, Option<Message>) {
+    ) -> Option<Action<Message>> {
         use mouse::{
             Button::Left,
             Event::{ButtonPressed, ButtonReleased, CursorMoved, WheelScrolled},
@@ -268,10 +268,9 @@ impl canvas::Program<Message> for App {
                 })
             }
             canvas::Event::Mouse(CursorMoved { .. }) => {
-                return (
-                    Status::Ignored,
-                    Some(Message::CursorMoved(here.and_then(|p| self.map.vertex(p)))),
-                );
+                return Some(Action::publish(Message::CursorMoved(
+                    here.and_then(|p| self.map.vertex(p)),
+                )));
             }
             canvas::Event::Mouse(ButtonReleased(Left)) if drag.start.take().is_some() => {
                 if drag.moving {
@@ -288,12 +287,12 @@ impl canvas::Program<Message> for App {
             }
             canvas::Event::Mouse(WheelScrolled {
                 delta: ScrollDelta::Lines { y, .. } | ScrollDelta::Pixels { y, .. },
-            }) if here.is_some() && y != 0. => {
-                Some(Message::Zoom(if y > 0. { 1 } else { -1 }, here))
+            }) if here.is_some() && *y != 0. => {
+                Some(Message::Zoom(if *y > 0. { 1 } else { -1 }, here))
             }
-            _ => return (Status::Ignored, None),
+            _ => return None,
         };
-        (Status::Captured, msg)
+        Some(msg.map_or_else(Action::capture, |m| Action::publish(m).and_capture()))
     }
     fn mouse_interaction(
         &self,

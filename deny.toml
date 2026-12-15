@@ -1,12 +1,7 @@
 [advisories]
 yanked = "deny"
-# Iced 0.13 is the last release compatible with the workspace MSRV.
-# Revisit these maintenance-only notices when updating Iced.
 ignore = [
-    { id = "RUSTSEC-2024-0384", reason = "instant via iced_futures wasm-timer, not used on native targets" },
-    { id = "RUSTSEC-2026-0441", reason = "pin-utils via iced_futures wasm-timer, not used on native targets" },
-    { id = "RUSTSEC-2026-0206", reason = "rustybuzz via Iced text rendering, only local system fonts" },
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser via Iced text rendering, only local system fonts" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser via Iced/sctk-adwaita text rendering, only local system fonts" },
 ]
 
 [licenses]
