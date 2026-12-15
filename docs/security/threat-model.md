@@ -38,3 +38,11 @@ This document records the threat model for the M3 TAK-compatible server surface 
 
 - Password storage in `ServerStore` currently uses constant-time secret comparison; migrating to salted Argon2id hashes before production multi-tenant deployment is tracked for M8.
 - Certificate revocation (CRL / OCSP) and per-IP enrollment rate limiting are planned for post-M3 hardening.
+
+## 5. Web Auth, CSRF & Cross-Site WebSocket Threat Model (ADR-0012)
+
+| Threat | Mitigation in `otakrs` | Automated Verification |
+| --- | --- | --- |
+| **T10: Unintended exposure of OAuth2 password grant** | `WebAuthConfig::allow_password_grant` defaults to `false`; `POST /oauth/token` returns HTTP `403` unless explicitly opted in. | `crates/otak-server-core/tests/web_auth.rs` |
+| **T11: XSS token theft / CSRF cookie replay** | `POST /oauth/token` issues `Set-Cookie: access_token=<jwt>; HttpOnly; Secure; SameSite=Strict; Path=/`. HS256 signatures are verified in constant time via `subtle::ConstantTimeEq`. | `crates/otak-server-core/tests/web_auth.rs` |
+| **T12: Cross-Site WebSocket Hijacking (CSWSH) on `/takproto/1`** | `GET /takproto/1` requires an exact `Origin` match against `WebAuthConfig::allowed_origins` (rejecting missing or unlisted origins with HTTP `403`) before upgrading the WebSocket. | `crates/otak-server-core/tests/web_auth.rs` |
