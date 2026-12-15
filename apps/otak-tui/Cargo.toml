@@ -1,0 +1,25 @@
+[package]
+name = "otak-tui"
+description = "Terminal user interface (ratatui) client for TAK streams and mesh"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "otak-tui"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.29"
+otak-client = { version = "0.1", path = "../../crates/otak-client" }
+otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
+otak-net = { version = "0.1", path = "../../crates/otak-net" }
+ratatui = "0.30"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true
