@@ -445,6 +445,8 @@ mod tests {
             "packaging/helm/otak-server/templates/deployment.yaml",
             "packaging/helm/otak-server/templates/service.yaml",
             "packaging/helm/otak-server/templates/pvc.yaml",
+            "docs/packaging/signing-custody.md",
+            ".github/workflows/publish-repos.yml",
             "packaging/oci/Dockerfile.otak",
             "packaging/oci/Dockerfile.otak-server",
             "packaging/oci/Dockerfile.otak-tui",
