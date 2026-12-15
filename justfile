@@ -23,7 +23,7 @@ msrv:
     cargo +1.88.0 test --locked --workspace --all-features
 
 wasm:
-    cargo check --locked -p otak-cot -p otak-proto -p otak-client --target wasm32-unknown-unknown
+    cargo check --locked -p otak-cot -p otak-proto -p otak-client -p otak-wasm --target wasm32-unknown-unknown
 
 api:
     npm --prefix api ci --ignore-scripts --no-audit --no-fund

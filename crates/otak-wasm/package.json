@@ -1,0 +1,19 @@
+{
+  "name": "@openhatos/otak-wasm",
+  "version": "0.1.0",
+  "description": "Embeddable WebAssembly TAK v1 client SDK powered by otakrs",
+  "license": "MIT",
+  "type": "module",
+  "main": "pkg/otak_wasm.js",
+  "types": "pkg/otak_wasm.d.ts",
+  "files": [
+    "pkg/",
+    "examples/",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OpenHATOS/otakrs.git",
+    "directory": "crates/otak-wasm"
+  }
+}

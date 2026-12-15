@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>@openhatos/otak-wasm Embed Example</title>
+  </head>
+  <body>
+    <otak-map server="https://localhost:8443"></otak-map>
+    <script type="module">
+      import init, { OtakWasmClient } from "../pkg/otak_wasm.js";
+
+      class OtakMapElement extends HTMLElement {
+        async connectedCallback() {
+          await init();
+          const server = this.getAttribute("server") ?? window.location.origin;
+          const client = new OtakWasmClient("WEB-1", "WEB-ALPHA");
+          const wsUrl = OtakWasmClient.connect_url(server);
+          this.textContent = `otak-wasm ready for ${wsUrl}`;
+          this.client = client;
+        }
+      }
+      customElements.define("otak-map", OtakMapElement);
+    </script>
+  </body>
+</html>
