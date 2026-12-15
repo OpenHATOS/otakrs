@@ -23,9 +23,7 @@ use connections::ConnectionManager;
 use editor::Editor;
 use iced::{
     Alignment, Element, Fill, Point, Size, Subscription, Task, Theme, Vector, color,
-    widget::{
-        Space, button, canvas, column, container, horizontal_space, row, stack, text, text_input,
-    },
+    widget::{Space, button, canvas, column, container, row, space, stack, text, text_input},
     window,
 };
 use inspector::ObjectStore;
@@ -44,22 +42,27 @@ const HEADER: f32 = 56.;
 const FOOTER: f32 = 46.;
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let network = Network::new()?;
-    iced::application("otakrs • Shared map", App::update, App::view)
-        .window(window::Settings {
-            size: INITIAL,
-            min_size: Some(Size::new(740., 400.)),
-            ..window::Settings::default()
-        })
-        .theme(|_| Theme::Dark)
-        .subscription(|_| {
-            Subscription::batch([
-                iced::time::every(Duration::from_millis(800)).map(|_| Message::Sync),
-                iced::Subscription::run(live::feed),
-                window::resize_events().map(|(_, size)| Message::Resize(size)),
-            ])
-        })
-        .run_with(move || App::new(network))?;
+    let network = Arc::new(Network::new()?);
+    iced::application(
+        move || App::new(Arc::clone(&network)),
+        App::update,
+        App::view,
+    )
+    .title("otakrs • Shared map")
+    .window(window::Settings {
+        size: INITIAL,
+        min_size: Some(Size::new(740., 400.)),
+        ..window::Settings::default()
+    })
+    .theme(|_: &App| Theme::Dark)
+    .subscription(|_: &App| {
+        Subscription::batch([
+            iced::time::every(Duration::from_millis(800)).map(|_| Message::Sync),
+            iced::Subscription::run(live::feed),
+            window::resize_events().map(|(_, size)| Message::Resize(size)),
+        ])
+    })
+    .run()?;
     Ok(())
 }
 
@@ -241,9 +244,9 @@ fn map_size(window: Size) -> Size {
 }
 
 impl App {
-    fn new(network: Network) -> (Self, Task<Message>) {
+    fn new(network: Arc<Network>) -> (Self, Task<Message>) {
         let mut app = Self {
-            network: Arc::new(network),
+            network,
             map: Viewport::new(map_size(INITIAL)),
             tiles: HashMap::new(),
             loading: HashSet::new(),
@@ -1013,7 +1016,7 @@ impl App {
             column![
                 row![
                     text("Contacts & Rooms").size(18),
-                    horizontal_space(),
+                    space::horizontal(),
                     button("×")
                         .on_press(Message::ToggleContacts)
                         .style(button::text)
@@ -1064,7 +1067,7 @@ impl App {
             column![
                 row![
                     text("Connections").size(18),
-                    horizontal_space(),
+                    space::horizontal(),
                     button("×")
                         .on_press(Message::ToggleConnections)
                         .style(button::text)
@@ -1094,7 +1097,7 @@ impl App {
 
     fn inspector_panel(&self) -> Element<'_, Message> {
         let Some(feat) = self.features.get(self.selected) else {
-            return Space::new(0, 0).into();
+            return Space::new().into();
         };
         let uid = inspector::feature_uid(feat);
         let meta = self.objects.metadata.get(&uid);
@@ -1104,7 +1107,7 @@ impl App {
             column![
                 row![
                     text("Object Inspector").size(18),
-                    horizontal_space(),
+                    space::horizontal(),
                     button("×")
                         .on_press(Message::ToggleInspector)
                         .style(button::text)
@@ -1147,7 +1150,7 @@ impl App {
                         })
                         .on_press(Message::ToggleLayer(idx)),
                     text(format!("{} ({})", layer.name, layer.features.len())).size(13),
-                    horizontal_space(),
+                    space::horizontal(),
                     button("×")
                         .style(button::text)
                         .on_press(Message::RemoveLayer(idx)),
@@ -1159,7 +1162,7 @@ impl App {
         let mut content = column![
             row![
                 text("GIS Overlays").size(18),
-                horizontal_space(),
+                space::horizontal(),
                 button("×")
                     .on_press(Message::ToggleOverlays)
                     .style(button::text)
@@ -1199,7 +1202,7 @@ impl App {
             column![
                 row![
                     text("Self-SA Broadcast").size(18),
-                    horizontal_space(),
+                    space::horizontal(),
                     button("×")
                         .on_press(Message::ToggleSelfSa)
                         .style(button::text)
@@ -1243,7 +1246,7 @@ impl App {
         let mut content = column![
             row![
                 text("Packages & Missions").size(18),
-                horizontal_space(),
+                space::horizontal(),
                 button("×")
                     .on_press(Message::TogglePackages)
                     .style(button::text)
@@ -1299,7 +1302,7 @@ impl App {
                         item.callsign, item.kind_label
                     ))
                     .size(12),
-                    horizontal_space(),
+                    space::horizontal(),
                     button("Go")
                         .style(button::secondary)
                         .on_press(Message::FocusAlert(Vertex {
@@ -1341,7 +1344,7 @@ impl App {
             column![
                 row![
                     text("Emergency Alerts").size(18),
-                    horizontal_space(),
+                    space::horizontal(),
                     button("×")
                         .on_press(Message::ToggleAlerts)
                         .style(button::text)
@@ -1385,7 +1388,7 @@ impl App {
             return self.contacts_panel();
         }
         if self.overlay != Overlay::Chat {
-            return Space::new(0, 0).into();
+            return Space::new().into();
         }
         let unit = self
             .conversation
@@ -1417,7 +1420,7 @@ impl App {
         let mut panel = column![
             row![
                 text(title).size(18),
-                horizontal_space(),
+                space::horizontal(),
                 button("×")
                     .on_press(Message::ToggleChat)
                     .style(button::text)
@@ -1592,7 +1595,7 @@ impl App {
                 .on_input(Message::GotoInput)
                 .on_submit(Message::SubmitGoto)
                 .width(140),
-            horizontal_space()
+            space::horizontal()
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -1634,7 +1637,7 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let surface = stack![
-            Space::new(Fill, Fill),
+            Space::new().width(Fill).height(Fill),
             canvas(map::Base(self)).width(Fill).height(Fill),
             canvas(self).width(Fill).height(Fill),
             container(self.panel())
@@ -1705,7 +1708,7 @@ impl App {
         );
         let scale_label = coords::scale_bar_label(self.map.center_lat(), self.map.zoom, 100.0);
         footer = footer
-            .push(horizontal_space())
+            .push(space::horizontal())
             .push(
                 button(text(self.coord_format.label()).size(12))
                     .style(button::secondary)

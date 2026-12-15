@@ -192,32 +192,35 @@ pub async fn send_event(event: Event) -> Result<(), String> {
 
 /// Reconnecting live feed subscription.
 pub fn feed() -> impl iced::futures::Stream<Item = Message> {
-    iced::stream::channel(64, |mut output| async move {
-        loop {
-            if let Some(config) = connection()
-                && let Ok(mut connection) = otak_net::connect(&config).await
-            {
-                let _ = connection.handshake(Duration::from_millis(900)).await;
-                let _ = connection.send(&self_marker()).await;
-                loop {
-                    match connection.next().await {
-                        Ok(payload) => {
-                            if output
-                                .send(Message::Live(Box::new(payload.into_event())))
-                                .await
-                                .is_err()
-                            {
-                                return;
+    iced::stream::channel(
+        64,
+        |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            loop {
+                if let Some(config) = connection()
+                    && let Ok(mut connection) = otak_net::connect(&config).await
+                {
+                    let _ = connection.handshake(Duration::from_millis(900)).await;
+                    let _ = connection.send(&self_marker()).await;
+                    loop {
+                        match connection.next().await {
+                            Ok(payload) => {
+                                if output
+                                    .send(Message::Live(Box::new(payload.into_event())))
+                                    .await
+                                    .is_err()
+                                {
+                                    return;
+                                }
                             }
+                            Err(_) => break,
                         }
-                        Err(_) => break,
+                        let _ = connection.ping().await;
                     }
-                    let _ = connection.ping().await;
                 }
+                tokio::time::sleep(Duration::from_secs(3)).await;
             }
-            tokio::time::sleep(Duration::from_secs(3)).await;
-        }
-    })
+        },
+    )
 }
 
 #[cfg(test)]

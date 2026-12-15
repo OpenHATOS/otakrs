@@ -39,7 +39,7 @@ workspace = true
 
 [dependencies]
 dirs = "7"
-iced = { version = "0.13.1", default-features = false, features = ["tiny-skia", "tokio", "canvas", "image-without-codecs"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "canvas", "image-without-codecs", "x11", "wayland"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 otak-client = { version = "0.1", path = "../../crates/otak-client" }
 otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
