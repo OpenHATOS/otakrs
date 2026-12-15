@@ -1,3 +1,4 @@
+mod alerts;
 mod basemaps;
 mod chat;
 #[allow(dead_code)]
@@ -130,6 +131,12 @@ enum Message {
     ToggleMission(usize),
     ToggleMeasure,
     ClearMeasure,
+    ToggleAlerts,
+    TriggerEmergency(alerts::EmergencyKind),
+    CancelEmergency,
+    AckAlert(String),
+    FocusAlert(Vertex),
+    ClearResolvedAlerts,
 }
 
 #[expect(
@@ -182,6 +189,7 @@ struct App {
     measure: measure::MeasureState,
     geofences: measure::GeofenceMonitor,
     fence_notice: Option<String>,
+    alerts: alerts::AlertInbox,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +202,7 @@ enum Overlay {
     Overlays,
     SelfSa,
     Packages,
+    Alerts,
 }
 
 fn draft_key(conversation: Option<&str>) -> String {
@@ -279,6 +288,7 @@ impl App {
             measure: measure::MeasureState::default(),
             geofences: measure::GeofenceMonitor::default(),
             fence_notice: None,
+            alerts: alerts::AlertInbox::default(),
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -394,6 +404,7 @@ impl App {
                     ) {
                         self.chat_error = None;
                     }
+                    self.alerts.ingest(&event);
                 }
                 return Task::none();
             }
@@ -847,6 +858,58 @@ impl App {
                 self.measure.points.clear();
                 return Task::none();
             }
+            Message::ToggleAlerts => {
+                self.overlay = if self.overlay == Overlay::Alerts {
+                    Overlay::None
+                } else {
+                    Overlay::Alerts
+                };
+                return Task::none();
+            }
+            Message::TriggerEmergency(kind) => {
+                let lat = self.self_lat.trim().parse::<f64>().unwrap_or(38.8977);
+                let lon = self.self_lon.trim().parse::<f64>().unwrap_or(-77.0365);
+                let uid = format!("otak-map-emerg-{}", uuid::Uuid::new_v4());
+                let now = otak_cot::CotTime::now().unwrap_or(otak_cot::CotTime::UNIX_EPOCH);
+                let ev = alerts::emergency_event(
+                    &uid,
+                    self.self_callsign.trim(),
+                    kind,
+                    Vertex { lat, lon },
+                    now,
+                );
+                self.alerts.active_beacon_uid = Some(uid);
+                self.alerts.ingest(&ev);
+                return Task::perform(live::send_event(ev), Message::ChatSent);
+            }
+            Message::CancelEmergency => {
+                if let Some(uid) = self.alerts.active_beacon_uid.take() {
+                    let lat = self.self_lat.trim().parse::<f64>().unwrap_or(38.8977);
+                    let lon = self.self_lon.trim().parse::<f64>().unwrap_or(-77.0365);
+                    let now = otak_cot::CotTime::now().unwrap_or(otak_cot::CotTime::UNIX_EPOCH);
+                    let ev = alerts::emergency_event(
+                        &uid,
+                        self.self_callsign.trim(),
+                        alerts::EmergencyKind::Cancel,
+                        Vertex { lat, lon },
+                        now,
+                    );
+                    self.alerts.ingest(&ev);
+                    return Task::perform(live::send_event(ev), Message::ChatSent);
+                }
+                return Task::none();
+            }
+            Message::AckAlert(uid) => {
+                self.alerts.acknowledge(&uid);
+                return Task::none();
+            }
+            Message::FocusAlert(pos) => {
+                self.map.center_vertex(pos);
+            }
+            Message::ClearResolvedAlerts => {
+                self.alerts.clear_resolved();
+                return Task::none();
+            }
         }
         let visible: HashSet<_> = self.map.tiles().map(|(key, _)| key).collect();
         self.tiles.retain(|key, _| visible.contains(key));
@@ -1219,8 +1282,90 @@ impl App {
             .into()
     }
 
+    fn alerts_panel(&self) -> Element<'_, Message> {
+        let mut rows = column![].spacing(6);
+        for item in &self.alerts.items {
+            let status = if item.cancelled {
+                "CANCELLED"
+            } else if item.acknowledged {
+                "ACK"
+            } else {
+                "ACTIVE"
+            };
+            rows = rows.push(
+                row![
+                    text(format!(
+                        "[{status}] {} · {}",
+                        item.callsign, item.kind_label
+                    ))
+                    .size(12),
+                    horizontal_space(),
+                    button("Go")
+                        .style(button::secondary)
+                        .on_press(Message::FocusAlert(Vertex {
+                            lat: item.lat,
+                            lon: item.lon,
+                        })),
+                    button("Ack")
+                        .style(button::secondary)
+                        .on_press(Message::AckAlert(item.uid.clone())),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            );
+        }
+        let mut actions = row![
+            button("911 Alert")
+                .style(button::danger)
+                .on_press(Message::TriggerEmergency(alerts::EmergencyKind::Alert911)),
+            button("TIC")
+                .style(button::danger)
+                .on_press(Message::TriggerEmergency(
+                    alerts::EmergencyKind::TroopsInContact
+                )),
+            button("Ring Bell")
+                .style(button::danger)
+                .on_press(Message::TriggerEmergency(
+                    alerts::EmergencyKind::RingTheBell
+                )),
+        ]
+        .spacing(6);
+        if self.alerts.active_beacon_uid.is_some() {
+            actions = actions.push(
+                button("Cancel Beacon")
+                    .style(button::secondary)
+                    .on_press(Message::CancelEmergency),
+            );
+        }
+        container(
+            column![
+                row![
+                    text("Emergency Alerts").size(18),
+                    horizontal_space(),
+                    button("×")
+                        .on_press(Message::ToggleAlerts)
+                        .style(button::text)
+                ]
+                .align_y(Alignment::Center),
+                actions,
+                rows,
+                button("Clear Resolved")
+                    .style(button::secondary)
+                    .on_press(Message::ClearResolvedAlerts),
+            ]
+            .spacing(8),
+        )
+        .width(360)
+        .padding(12)
+        .style(container::rounded_box)
+        .into()
+    }
+
     #[expect(clippy::too_many_lines, reason = "side panel dispatch and chat view")]
     fn panel(&self) -> Element<'_, Message> {
+        if self.overlay == Overlay::Alerts {
+            return self.alerts_panel();
+        }
         if self.overlay == Overlay::Packages {
             return self.packages_panel();
         }
@@ -1410,6 +1555,17 @@ impl App {
                     button::secondary
                 })
                 .on_press(Message::ToggleMeasure),
+            button(text(if self.alerts.unacknowledged_count() == 0 {
+                "Alerts".to_owned()
+            } else {
+                format!("Alerts ({})", self.alerts.unacknowledged_count())
+            }))
+            .style(if self.alerts.unacknowledged_count() > 0 {
+                button::danger
+            } else {
+                button::secondary
+            })
+            .on_press(Message::ToggleAlerts),
             button("Ring 500m")
                 .style(button::secondary)
                 .on_press_maybe((!self.features.is_empty()).then_some(Message::DropRangeRing)),

@@ -423,6 +423,7 @@ impl canvas::Program<Message> for App {
         if self.measure.active && !self.measure.points.is_empty() {
             draw_measure(self.map, &mut frame, &self.measure.points);
         }
+        draw_alerts(self, &mut frame, bounds);
         vec![frame.into_geometry()]
     }
 }
@@ -493,6 +494,41 @@ fn draw_grid(map: Viewport, frame: &mut Frame, bounds: Rectangle) {
             frame.stroke(&line, stroke);
         }
         lon += step;
+    }
+}
+
+fn draw_alerts(app: &App, frame: &mut Frame, bounds: Rectangle) {
+    let red = iced::color!(0xe5_39_35);
+    for alert in &app.alerts.items {
+        if alert.cancelled {
+            continue;
+        }
+        let Some(pt) = app
+            .map
+            .positions(Vertex {
+                lat: alert.lat,
+                lon: alert.lon,
+            })
+            .next()
+        else {
+            continue;
+        };
+        if !pt.x.is_finite() || !pt.y.is_finite() || pt.y < 0. || pt.y > bounds.height {
+            continue;
+        }
+        frame.fill(&Path::circle(pt, 14.0), Color { a: 0.25, ..red });
+        frame.stroke(
+            &Path::circle(pt, 14.0),
+            canvas::Stroke::default().with_width(2.5).with_color(red),
+        );
+        frame.fill(&Path::circle(pt, 5.0), red);
+        frame.fill_text(canvas::Text {
+            content: format!("! {} ({})", alert.callsign, alert.kind_label),
+            position: pt + Vector::new(16.0, -6.0),
+            color: red,
+            size: 12.0.into(),
+            ..canvas::Text::default()
+        });
     }
 }
 
