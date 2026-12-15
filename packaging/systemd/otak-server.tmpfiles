@@ -1,0 +1,2 @@
+d /var/lib/otak-server 0750 otak otak -
+d /etc/otak-server 0750 root otak -

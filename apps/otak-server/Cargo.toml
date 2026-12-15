@@ -8,6 +8,35 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[package.metadata.deb]
+name = "otak-server"
+maintainer = "OpenHATOS Maintainers <maintainers@openhatos.org>"
+copyright = "2026, OpenHATOS Contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = "TAK-compatible CoT stream router, Marti REST API, and persistent map server."
+section = "net"
+priority = "optional"
+systemd-units = [{ unit-name = "otak-server", unit-scripts = "../../packaging/systemd" }]
+assets = [
+    ["target/release/otak-server", "usr/bin/otak-server", "755"],
+    ["packaging/systemd/otak-server.service", "lib/systemd/system/otak-server.service", "644"],
+    ["packaging/systemd/otak-server.sysusers", "usr/lib/sysusers.d/otak-server.conf", "644"],
+    ["packaging/systemd/otak-server.tmpfiles", "usr/lib/tmpfiles.d/otak-server.conf", "644"],
+    ["packaging/compose/server.toml", "etc/otak-server/server.toml", "640"],
+    ["LICENSE", "usr/share/doc/otak-server/LICENSE", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "otak-server"
+assets = [
+    { source = "target/release/otak-server", dest = "/usr/bin/otak-server", mode = "0755" },
+    { source = "packaging/systemd/otak-server.service", dest = "/usr/lib/systemd/system/otak-server.service", mode = "0644" },
+    { source = "packaging/systemd/otak-server.sysusers", dest = "/usr/lib/sysusers.d/otak-server.conf", mode = "0644" },
+    { source = "packaging/systemd/otak-server.tmpfiles", dest = "/usr/lib/tmpfiles.d/otak-server.conf", mode = "0644" },
+    { source = "packaging/compose/server.toml", dest = "/etc/otak-server/server.toml", mode = "0640", config = true },
+    { source = "LICENSE", dest = "/usr/share/doc/otak-server/LICENSE", mode = "0644" },
+]
+
 [lints]
 workspace = true
 
