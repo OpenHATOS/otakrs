@@ -9,6 +9,7 @@ mod gis;
 mod inspector;
 mod live;
 mod map;
+mod missions;
 mod network;
 #[allow(dead_code)]
 mod shapes;
@@ -119,6 +120,13 @@ enum Message {
     SelfLon(String),
     BroadcastSelfSa,
     ContactFilter(String),
+    TogglePackages,
+    PkgPathInput(String),
+    ImportDataPkg,
+    ExportDataPkg,
+    MissionNameInput(String),
+    AddMission,
+    ToggleMission(usize),
 }
 
 #[expect(
@@ -164,6 +172,10 @@ struct App {
     self_lat: String,
     self_lon: String,
     contact_filter: String,
+    missions: missions::MissionManager,
+    pkg_path: String,
+    mission_input: String,
+    pkg_status: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +187,7 @@ enum Overlay {
     Inspector,
     Overlays,
     SelfSa,
+    Packages,
 }
 
 fn draft_key(conversation: Option<&str>) -> String {
@@ -253,6 +266,10 @@ impl App {
             self_lat: "38.8977".to_owned(),
             self_lon: "-77.0365".to_owned(),
             contact_filter: String::new(),
+            missions: missions::MissionManager::default(),
+            pkg_path: String::new(),
+            mission_input: String::new(),
+            pkg_status: None,
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -733,6 +750,62 @@ impl App {
                 self.contact_filter = val;
                 return Task::none();
             }
+            Message::TogglePackages => {
+                self.overlay = if self.overlay == Overlay::Packages {
+                    Overlay::None
+                } else {
+                    Overlay::Packages
+                };
+                return Task::none();
+            }
+            Message::PkgPathInput(val) => {
+                self.pkg_path = val;
+                return Task::none();
+            }
+            Message::ImportDataPkg => {
+                let path = std::path::PathBuf::from(self.pkg_path.trim());
+                match self.missions.import_datapkg_file(&path) {
+                    Ok((name, feats)) => {
+                        let count = feats.len();
+                        self.overlays.layers.push(gis::OverlayLayer {
+                            name: format!("Pkg: {name}"),
+                            visible: true,
+                            features: feats,
+                        });
+                        self.pkg_status = Some(format!("Imported {name} ({count} features)"));
+                        self.pkg_path.clear();
+                    }
+                    Err(err) => {
+                        self.pkg_status = Some(err);
+                    }
+                }
+                return Task::none();
+            }
+            Message::ExportDataPkg => {
+                match missions::export_features_datapkg("OTAK Map Package", &self.features) {
+                    Ok(zip) => {
+                        self.pkg_status = match std::fs::write("otak-map-package.zip", zip) {
+                            Ok(()) => Some("Exported otak-map-package.zip".to_owned()),
+                            Err(e) => Some(format!("Write failed: {e}")),
+                        };
+                    }
+                    Err(err) => self.pkg_status = Some(err),
+                }
+                return Task::none();
+            }
+            Message::MissionNameInput(val) => {
+                self.mission_input = val;
+                return Task::none();
+            }
+            Message::AddMission => {
+                self.missions.subscribe(&self.mission_input);
+                self.mission_input.clear();
+                return Task::none();
+            }
+            Message::ToggleMission(idx) => {
+                self.missions.toggle_mission(idx);
+                return Task::none();
+            }
         }
         let visible: HashSet<_> = self.map.tiles().map(|(key, _)| key).collect();
         self.tiles.retain(|key, _| visible.contains(key));
@@ -1045,8 +1118,71 @@ impl App {
         .into()
     }
 
+    fn packages_panel(&self) -> Element<'_, Message> {
+        let mut mission_rows = column![].spacing(6);
+        for (idx, m) in self.missions.missions.iter().enumerate() {
+            mission_rows = mission_rows.push(
+                row![
+                    button(if m.subscribed { "Subbed" } else { "Paused" })
+                        .style(if m.subscribed {
+                            button::primary
+                        } else {
+                            button::secondary
+                        })
+                        .on_press(Message::ToggleMission(idx)),
+                    text(format!("{} ({})", m.name, m.items.len())).size(13),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+        }
+        let mut content = column![
+            row![
+                text("Packages & Missions").size(18),
+                horizontal_space(),
+                button("×")
+                    .on_press(Message::TogglePackages)
+                    .style(button::text)
+            ]
+            .align_y(Alignment::Center),
+            row![
+                text_input("Path to .zip Data Package", &self.pkg_path)
+                    .on_input(Message::PkgPathInput)
+                    .on_submit(Message::ImportDataPkg),
+                button("Import").on_press(Message::ImportDataPkg),
+            ]
+            .spacing(6),
+            button("Export Current Map (.zip)")
+                .style(button::secondary)
+                .on_press(Message::ExportDataPkg),
+            text("Mission Subscriptions")
+                .size(14)
+                .color(color!(0x9e_cb_ff)),
+            row![
+                text_input("Mission feed name", &self.mission_input)
+                    .on_input(Message::MissionNameInput)
+                    .on_submit(Message::AddMission),
+                button("Subscribe").on_press(Message::AddMission),
+            ]
+            .spacing(6),
+            mission_rows,
+        ]
+        .spacing(8);
+        if let Some(status) = &self.pkg_status {
+            content = content.push(text(status).size(12).color(color!(0x9e_cb_ff)));
+        }
+        container(content)
+            .width(340)
+            .padding(12)
+            .style(container::rounded_box)
+            .into()
+    }
+
     #[expect(clippy::too_many_lines, reason = "side panel dispatch and chat view")]
     fn panel(&self) -> Element<'_, Message> {
+        if self.overlay == Overlay::Packages {
+            return self.packages_panel();
+        }
         if self.overlay == Overlay::SelfSa {
             return self.self_sa_panel();
         }
@@ -1223,6 +1359,9 @@ impl App {
             button("Self-SA")
                 .style(button::secondary)
                 .on_press(Message::ToggleSelfSa),
+            button("Packages")
+                .style(button::secondary)
+                .on_press(Message::TogglePackages),
             button("Ring 500m")
                 .style(button::secondary)
                 .on_press_maybe((!self.features.is_empty()).then_some(Message::DropRangeRing)),
