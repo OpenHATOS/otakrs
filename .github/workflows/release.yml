@@ -108,26 +108,60 @@ jobs:
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: otak
+            dockerfile: packaging/oci/Dockerfile.otak
+          - image: otak-server
+            dockerfile: packaging/oci/Dockerfile.otak-server
+          - image: otak-tui
+            dockerfile: packaging/oci/Dockerfile.otak-tui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build and smoke-test OCI image
+      - name: Set up QEMU and Buildx
+        run: |
+          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          docker buildx create --use --name otak-builder
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push multi-arch OCI image
         run: |
           version="${GITHUB_REF_NAME#v}"
-          docker build -f packaging/oci/Dockerfile.otak \
-            -t "ghcr.io/openhatos/otak:${version}" \
-            -t "ghcr.io/openhatos/otak:latest" \
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            -f "${{ matrix.dockerfile }}" \
+            -t "ghcr.io/openhatos/${{ matrix.image }}:${version}" \
+            -t "ghcr.io/openhatos/${{ matrix.image }}:latest" \
+            --push \
             .
-          docker run --rm "ghcr.io/openhatos/otak:${version}" --version
-      - name: Push OCI image to GHCR
+
+  helm:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Helm
+        run: curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+      - name: Lint, template, and push Helm chart to GHCR OCI
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "ghcr.io/openhatos/otak:${version}"
-          docker push "ghcr.io/openhatos/otak:latest"
+          helm lint packaging/helm/otak-server
+          helm template smoke packaging/helm/otak-server > /dev/null
+          helm package packaging/helm/otak-server --version "$version" --app-version "$version" -d target/helm
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm push "target/helm/otak-server-${version}.tgz" oci://ghcr.io/openhatos/charts
 
   release:
     needs: [build, linux-packages]

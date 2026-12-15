@@ -1,0 +1,14 @@
+apiVersion: v2
+name: otak-server
+description: TAK-compatible CoT stream router, Marti REST API, and map server
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/OpenHATOS/otakrs
+sources:
+  - https://github.com/OpenHATOS/otakrs
+keywords:
+  - tak
+  - cot
+  - atak
+  - otakrs
