@@ -1,3 +1,4 @@
+mod basemaps;
 mod chat;
 #[allow(dead_code)]
 mod connections;
@@ -100,6 +101,8 @@ enum Message {
     ToggleGrid,
     GotoInput(String),
     SubmitGoto,
+    CycleBasemap,
+    CycleBasemapOpacity,
 }
 
 struct App {
@@ -131,6 +134,7 @@ struct App {
     cursor_pos: Option<Vertex>,
     show_grid: bool,
     goto_input: String,
+    basemaps: basemaps::BasemapManager,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +212,7 @@ impl App {
             cursor_pos: None,
             show_grid: false,
             goto_input: String::new(),
+            basemaps: basemaps::BasemapManager::default(),
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -243,8 +248,9 @@ impl App {
                     continue;
                 }
                 let network = self.network.clone();
+                let source = self.basemaps.active().clone();
                 jobs.push(Task::perform(
-                    async move { network.tile(key, refresh).await },
+                    async move { network.tile(&source, key, refresh).await },
                     move |result| {
                         if let Err(e) = &result {
                             eprintln!("Tile {key:?}: {e}");
@@ -563,6 +569,16 @@ impl App {
                 } else {
                     return Task::none();
                 }
+            }
+            Message::CycleBasemap => {
+                self.basemaps.cycle();
+                self.tiles.clear();
+                self.loading.clear();
+                self.failed.clear();
+            }
+            Message::CycleBasemapOpacity => {
+                self.basemaps.cycle_opacity();
+                return Task::none();
             }
         }
         let visible: HashSet<_> = self.map.tiles().map(|(key, _)| key).collect();
@@ -886,6 +902,12 @@ impl App {
             )))
             .style(button::secondary)
             .on_press(Message::CycleStyle),
+            button(text(format!("Map: {}", self.basemaps.active().name)))
+                .style(button::secondary)
+                .on_press(Message::CycleBasemap),
+            button(text(format!("Dim: {:.0}%", self.basemaps.opacity * 100.0)))
+                .style(button::secondary)
+                .on_press(Message::CycleBasemapOpacity),
             button("Grid")
                 .style(if self.show_grid {
                     button::primary
@@ -1003,7 +1025,7 @@ impl App {
             )
             .push(text(coord_readout).size(13))
             .push(text(format!("Scale: {scale_label}")).size(13))
-            .push(text("© OpenStreetMap contributors").size(14));
+            .push(text(self.basemaps.active().attribution.as_str()).size(14));
         container(column![self.header(), surface, footer]).into()
     }
 }

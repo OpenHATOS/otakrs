@@ -1,4 +1,4 @@
-use crate::map::Tile;
+use crate::{basemaps::BasemapSource, map::Tile};
 use iced::widget::image::Handle;
 use otak_cot::Feature;
 use otak_pins::{FEATURES, Record};
@@ -95,9 +95,14 @@ impl Network {
             .collect()
     }
 
-    pub async fn tile(&self, key: Tile, refresh: bool) -> Result<TileImage, Error> {
+    pub async fn tile(
+        &self,
+        source: &BasemapSource,
+        key: Tile,
+        refresh: bool,
+    ) -> Result<TileImage, Error> {
         let Tile(z, x, y) = key;
-        let file = self.cache.join(format!("{z}-{x}-{y}.png"));
+        let file = self.cache.join(source.cache_filename(z, x, y));
         if !refresh && let Some(tile) = cached(&file).await {
             return Ok(tile);
         }
@@ -106,7 +111,7 @@ impl Network {
         }
         let bytes = self
             .http
-            .get(format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png"))
+            .get(source.tile_url(z, x, y))
             .send()
             .await?
             .error_for_status()?
@@ -147,7 +152,7 @@ async fn cached(file: &Path) -> Option<TileImage> {
 }
 
 fn decode(bytes: &[u8]) -> Result<Handle, Error> {
-    let pixels = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)?.into_rgba8();
+    let pixels = image::load_from_memory(bytes)?.into_rgba8();
     if pixels.dimensions() != (256, 256) {
         return Err("Unexpected OSM tile dimensions".into());
     }
