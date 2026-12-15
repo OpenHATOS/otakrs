@@ -152,6 +152,7 @@ pub fn ingest_shared(
             LiveUnit {
                 uid: unit.uid.clone(),
                 callsign: unit.callsign.clone(),
+                cot_type: unit.cot_type.clone(),
                 lat: unit.lat,
                 lon: unit.lon,
                 stale: unit.stale_ms,

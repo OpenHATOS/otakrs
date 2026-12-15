@@ -8,6 +8,8 @@ mod live;
 mod map;
 mod network;
 #[allow(dead_code)]
+mod shapes;
+#[allow(dead_code)]
 mod tactical;
 
 use chat::ChatLog;
@@ -90,6 +92,8 @@ enum Message {
     InspectLon(String),
     ApplyInspectMove,
     DeleteSelected,
+    DropRangeRing,
+    CycleStyle,
 }
 
 struct App {
@@ -116,6 +120,7 @@ struct App {
     objects: ObjectStore,
     inspect_lat: String,
     inspect_lon: String,
+    style_index: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +193,7 @@ impl App {
             objects: ObjectStore::default(),
             inspect_lat: String::new(),
             inspect_lon: String::new(),
+            style_index: 0,
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -388,6 +394,27 @@ impl App {
                     let ev = inspector::delete_event(uid, now);
                     return Task::perform(live::send_event(ev), Message::ChatSent);
                 }
+                return Task::none();
+            }
+            Message::DropRangeRing => {
+                if let Some(center) = self.features.get(self.selected).map(|f| {
+                    let a = f.anchor();
+                    Vertex {
+                        lat: a.lat,
+                        lon: a.lon,
+                    }
+                }) {
+                    let verts = shapes::circle_polygon(center, 500.0, 24);
+                    if let Some(drawing) =
+                        otak_cot::Drawing::new(uuid::Uuid::new_v4(), Kind::Polygon, verts)
+                    {
+                        return self.publish(Some(Feature::Drawing(drawing)));
+                    }
+                }
+                return Task::none();
+            }
+            Message::CycleStyle => {
+                self.style_index = (self.style_index + 1) % shapes::DrawStyle::PALETTE.len();
                 return Task::none();
             }
             Message::ToggleChat => {
@@ -812,6 +839,15 @@ impl App {
             button("Connect").on_press(Message::ToggleConnections),
             button("Inspect")
                 .on_press_maybe((!self.features.is_empty()).then_some(Message::ToggleInspector)),
+            button("Ring 500m")
+                .style(button::secondary)
+                .on_press_maybe((!self.features.is_empty()).then_some(Message::DropRangeRing)),
+            button(text(format!(
+                "Style: {}",
+                shapes::DrawStyle::PALETTE[self.style_index].name
+            )))
+            .style(button::secondary)
+            .on_press(Message::CycleStyle),
             horizontal_space()
         ]
         .spacing(10)
