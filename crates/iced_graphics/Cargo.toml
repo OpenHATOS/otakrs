@@ -52,7 +52,7 @@ version = "1.0"
 features = ["derive"]
 
 [dependencies.cosmic-text]
-version = "0.12"
+version = "0.19"
 
 [dependencies.half]
 version = "2.2"
