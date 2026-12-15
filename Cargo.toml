@@ -10,6 +10,7 @@ members = [
     "crates/otak-pins",
     "crates/otak-pki",
     "crates/otak-proto",
+    "crates/otak-server-core",
     "xtask",
 ]
 resolver = "3"
