@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OTAKrs WebTAK — Tactical Map</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">OTAKrs · WebTAK</div>
+      <div class="toolbar">
+        <input id="serverUrl" type="url" value="" placeholder="https://tak.example:8443" aria-label="Server URL" />
+        <input id="username" type="text" placeholder="Username" aria-label="Username" />
+        <input id="password" type="password" placeholder="Password" aria-label="Password" />
+        <button id="connectBtn" class="primary">Connect</button>
+        <select id="basemapSelect" aria-label="Basemap">
+          <option value="osm">OSM</option>
+          <option value="topo">OpenTopoMap</option>
+          <option value="dark">Carto Dark</option>
+        </select>
+        <button id="gridBtn">Grid</button>
+        <button id="measureBtn">Measure</button>
+        <input id="gotoInput" type="text" placeholder="Go to lat, lon" aria-label="Go to coordinates" />
+        <button id="alert911Btn" class="danger">911</button>
+      </div>
+      <span id="statusBadge" class="badge">Disconnected</span>
+    </header>
+
+    <main class="workspace">
+      <div class="map-wrap">
+        <canvas id="mapCanvas"></canvas>
+        <div class="hud">
+          <span id="coordReadout">0.00000, 0.00000</span>
+          <span id="measureReadout"></span>
+          <span id="zoomReadout">Z12</span>
+        </div>
+      </div>
+
+      <aside class="sidebar">
+        <nav class="tabs">
+          <button data-tab="contacts" class="active">Contacts</button>
+          <button data-tab="chat">GeoChat</button>
+          <button data-tab="markers">Markers</button>
+          <button data-tab="alerts">Alerts</button>
+        </nav>
+
+        <section id="tab-contacts" class="tab-panel active">
+          <input id="contactFilter" type="search" placeholder="Filter callsign / team…" />
+          <ul id="contactList" class="list"></ul>
+        </section>
+
+        <section id="tab-chat" class="tab-panel">
+          <ul id="chatList" class="list"></ul>
+          <form id="chatForm" class="chat-form">
+            <input id="chatRoom" type="text" value="All" placeholder="Room / UID" />
+            <input id="chatInput" type="text" placeholder="Message…" required />
+            <button type="submit" class="primary">Send</button>
+          </form>
+        </section>
+
+        <section id="tab-markers" class="tab-panel">
+          <p class="hint">Click the map to drop a shared CoT pin.</p>
+          <ul id="markerList" class="list"></ul>
+        </section>
+
+        <section id="tab-alerts" class="tab-panel">
+          <ul id="alertList" class="list"></ul>
+        </section>
+      </aside>
+    </main>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
