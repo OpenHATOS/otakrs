@@ -3,6 +3,8 @@ mod editor;
 mod live;
 mod map;
 mod network;
+#[allow(dead_code)]
+mod tactical;
 
 use chat::ChatLog;
 use editor::Editor;
