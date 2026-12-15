@@ -97,12 +97,12 @@ pub fn parse_certificate_config_xml(xml: &str) -> Result<CertificateConfig, Mart
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(XmlEvent::Start(node) | XmlEvent::Empty(node)) => match node.local_name().as_ref() {
-                b"certificateConfig" => {
+                "certificateConfig" => {
                     if let Some(days) = attr(&node, "validityDays") {
                         config.validity_days = days.parse().ok();
                     }
                 }
-                b"nameEntry" => {
+                "nameEntry" => {
                     if let (Some(name), Some(value)) = (attr(&node, "name"), attr(&node, "value")) {
                         config.name_entries.push(NameEntry { name, value });
                     }
@@ -161,15 +161,11 @@ pub fn parse_sign_client_xml(xml: &str) -> Result<SignedCertificate, MartiError>
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(XmlEvent::Start(node)) => {
-                let name = std::str::from_utf8(node.local_name().as_ref())
-                    .unwrap_or_default()
-                    .to_owned();
+                let name = node.local_name().as_ref().to_owned();
                 current = Some(name);
             }
             Ok(XmlEvent::Text(text)) => {
-                let raw = text
-                    .decode()
-                    .map_err(|err| MartiError::Parse(err.to_string()))?;
+                let raw = text.xml_content(XmlVersion::Implicit1_0);
                 let trimmed = raw.trim();
                 if !trimmed.is_empty() {
                     match current.as_deref() {

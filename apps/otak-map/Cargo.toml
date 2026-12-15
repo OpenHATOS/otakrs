@@ -38,7 +38,7 @@ assets = [
 workspace = true
 
 [dependencies]
-dirs = "6"
+dirs = "7"
 iced = { version = "0.13.1", default-features = false, features = ["tiny-skia", "tokio", "canvas", "image-without-codecs"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 otak-client = { version = "0.1", path = "../../crates/otak-client" }
@@ -46,7 +46,7 @@ otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
 otak-datapkg = { version = "0.1", path = "../../crates/otak-datapkg" }
 otak-net = { version = "0.1", path = "../../crates/otak-net" }
 otak-pins = { version = "0.1", path = "../../crates/otak-pins" }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 jiff = { version = "1.1", default-features = false, features = ["std"] }

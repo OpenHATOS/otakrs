@@ -11,7 +11,7 @@ repository.workspace = true
 [dependencies]
 otak-cot = { version = "0.1", path = "../otak-cot" }
 otak-proto = { version = "0.1", path = "../otak-proto", features = ["codec"] }
-p12-keystore = "0.1"
+p12-keystore = "0.4"
 rustls-pki-types = { version = "1.16", features = ["std"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 socket2 = "0.6"

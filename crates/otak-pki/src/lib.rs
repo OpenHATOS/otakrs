@@ -220,7 +220,9 @@ pub fn write_identity_pkcs12(
         .map(|der| P12Certificate::from_der(der))
         .collect::<Result<_, _>>()
         .map_err(|err| PkiError::Certificate(err.to_string()))?;
-    let chain = PrivateKeyChain::new(key_der, alias.as_bytes(), certs);
+    let key = p12_keystore::PrivateKey::from_der(key_der)
+        .map_err(|err| PkiError::Pkcs12(err.to_string()))?;
+    let chain = PrivateKeyChain::new(alias, key, certs);
     let mut store = KeyStore::new();
     store.add_entry(alias, KeyStoreEntry::PrivateKeyChain(chain));
     store
@@ -234,20 +236,21 @@ pub fn write_identity_pkcs12(
 /// # Errors
 /// Returns [`PkiError::Passphrase`] on wrong password, or [`PkiError::Pkcs12`] if no identity is found.
 pub fn read_identity_pkcs12(bytes: &[u8], password: &str) -> Result<IdentityMaterial, PkiError> {
-    let store = KeyStore::from_pkcs12(bytes, password).map_err(map_p12_error)?;
+    let store = KeyStore::from_pkcs12(bytes, password, p12_keystore::Pkcs12ImportPolicy::Strict)
+        .map_err(map_p12_error)?;
     let Some((_, chain)) = store.private_key_chain() else {
         return Err(PkiError::Pkcs12(
             "PKCS#12 bundle contains no private key chain".into(),
         ));
     };
     let certs_der: Vec<Vec<u8>> = chain
-        .chain()
+        .certs()
         .iter()
         .map(|cert| cert.as_der().to_vec())
         .collect();
     let ordered = order_chain(certs_der)?;
     Ok(IdentityMaterial {
-        key_der: chain.key().to_vec(),
+        key_der: chain.key().as_der().to_vec(),
         chain_der: ordered,
     })
 }
@@ -279,7 +282,8 @@ pub fn write_truststore_pkcs12(certs_der: &[Vec<u8>], password: &str) -> Result<
 /// # Errors
 /// Returns [`PkiError::Passphrase`] on wrong password, or [`PkiError::Pkcs12`] on malformed input.
 pub fn read_truststore_pkcs12(bytes: &[u8], password: &str) -> Result<Vec<Vec<u8>>, PkiError> {
-    let store = KeyStore::from_pkcs12(bytes, password).map_err(map_p12_error)?;
+    let store = KeyStore::from_pkcs12(bytes, password, p12_keystore::Pkcs12ImportPolicy::Strict)
+        .map_err(map_p12_error)?;
     let mut certs = Vec::new();
     for (_, entry) in store.entries() {
         if let KeyStoreEntry::Certificate(cert) = entry {

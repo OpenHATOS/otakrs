@@ -34,7 +34,7 @@ crate = "option-ext"
 allow = ["MPL-2.0"]
 
 [[licenses.exceptions]]
-crate = "webpki-roots"
+crate = "webpki-root-certs"
 allow = ["CDLA-Permissive-2.0"]
 
 [bans]

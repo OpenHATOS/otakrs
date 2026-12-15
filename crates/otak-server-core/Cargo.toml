@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "ws"] }
-base64 = "0.22"
+base64 = "0.23"
 otak-cot = { version = "0.1", path = "../otak-cot" }
 otak-datapkg = { version = "0.1", path = "../otak-datapkg" }
 otak-net = { version = "0.1", path = "../otak-net" }
@@ -21,19 +21,19 @@ redb = "2.6.3"
 rustls-pki-types = { version = "1.16", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync"] }
-x509-parser = "0.17"
+x509-parser = "0.18"
 
 [dev-dependencies]
 futures-util = "0.3"
 otak-marti = { version = "0.1", path = "../otak-marti" }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lints]

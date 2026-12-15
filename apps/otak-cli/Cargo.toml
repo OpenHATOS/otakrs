@@ -41,7 +41,7 @@ assets = [
 ]
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
 otak-datapkg = { version = "0.1", path = "../../crates/otak-datapkg" }
