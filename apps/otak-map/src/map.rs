@@ -377,13 +377,13 @@ impl canvas::Program<Message> for App {
             }
             if self.conversation.as_deref() == Some(unit.uid.as_str()) {
                 frame.stroke(
-                    &Path::circle(point, 9.),
+                    &Path::circle(point, 13.),
                     canvas::Stroke::default()
                         .with_width(2.)
                         .with_color(Color::WHITE),
                 );
             }
-            frame.fill(&Path::circle(point, 5.), iced::color!(0x3b_a3_ff));
+            draw_2525_unit(&mut frame, unit, point);
         }
         self.map.draw_path(
             &mut frame,
@@ -394,6 +394,47 @@ impl canvas::Program<Message> for App {
         );
         vec![frame.into_geometry()]
     }
+}
+
+fn draw_2525_unit(frame: &mut Frame, unit: &crate::live::LiveUnit, point: Point) {
+    let badge = crate::tactical::classify_2525(&unit.cot_type);
+    let (fill, sym_path) = match badge.affiliation {
+        crate::tactical::Affiliation::Friendly => (
+            iced::color!(0x80_e0_ff),
+            Path::rectangle(point - Vector::new(9., 6.), Size::new(18., 12.)),
+        ),
+        crate::tactical::Affiliation::Hostile => (
+            iced::color!(0xff_80_80),
+            Path::new(|p| {
+                p.move_to(point + Vector::new(0., -9.));
+                p.line_to(point + Vector::new(9., 0.));
+                p.line_to(point + Vector::new(0., 9.));
+                p.line_to(point + Vector::new(-9., 0.));
+                p.close();
+            }),
+        ),
+        crate::tactical::Affiliation::Neutral => (
+            iced::color!(0xaa_ff_aa),
+            Path::rectangle(point - Vector::new(7., 7.), Size::new(14., 14.)),
+        ),
+        crate::tactical::Affiliation::Unknown => {
+            (iced::color!(0xff_ff_80), Path::circle(point, 7.))
+        }
+    };
+    frame.fill(&sym_path, fill);
+    frame.stroke(
+        &sym_path,
+        canvas::Stroke::default()
+            .with_width(1.5)
+            .with_color(Color::BLACK),
+    );
+    frame.fill_text(canvas::Text {
+        content: unit.callsign.clone(),
+        position: point + Vector::new(12., -6.),
+        color: Color::WHITE,
+        size: 12.0.into(),
+        ..canvas::Text::default()
+    });
 }
 
 fn live_at(app: &App, point: Point, bounds: Rectangle) -> Option<String> {

@@ -14,6 +14,7 @@ use std::time::Duration;
 pub struct LiveUnit {
     pub uid: String,
     pub callsign: String,
+    pub cot_type: String,
     pub lat: f64,
     pub lon: f64,
     pub stale: i64,
@@ -47,6 +48,7 @@ impl LiveFeed {
                 .and_then(|contact| contact.callsign)
                 .filter(|callsign| !callsign.is_empty())
                 .unwrap_or_else(|| event.uid.clone()),
+            cot_type: event.cot_type.clone(),
             lat: event.point.lat,
             lon: event.point.lon,
             stale: event.stale.unix_ms(),
