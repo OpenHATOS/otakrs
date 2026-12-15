@@ -2,6 +2,8 @@ mod chat;
 #[allow(dead_code)]
 mod connections;
 mod editor;
+#[allow(dead_code)]
+mod inspector;
 mod live;
 mod map;
 mod network;
@@ -18,6 +20,7 @@ use iced::{
     },
     window,
 };
+use inspector::ObjectStore;
 use live::LiveFeed;
 use map::{Tile, Viewport};
 use network::{Network, TileImage};
@@ -80,6 +83,13 @@ enum Message {
     SetProfileAddress(String),
     ToggleProfileTls,
     ToggleChannel(String),
+    ToggleInspector,
+    InspectName(String),
+    InspectRemarks(String),
+    InspectLat(String),
+    InspectLon(String),
+    ApplyInspectMove,
+    DeleteSelected,
 }
 
 struct App {
@@ -103,6 +113,9 @@ struct App {
     chat_error: Option<String>,
     overlay: Overlay,
     connections: ConnectionManager,
+    objects: ObjectStore,
+    inspect_lat: String,
+    inspect_lon: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +124,7 @@ enum Overlay {
     Chat,
     Contacts,
     Connections,
+    Inspector,
 }
 
 fn draft_key(conversation: Option<&str>) -> String {
@@ -171,6 +185,9 @@ impl App {
             chat_error: None,
             overlay: Overlay::None,
             connections: ConnectionManager::default(),
+            objects: ObjectStore::default(),
+            inspect_lat: String::new(),
+            inspect_lon: String::new(),
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -311,6 +328,68 @@ impl App {
                 self.connections.toggle_channel(&ch);
                 return Task::none();
             }
+            Message::ToggleInspector => {
+                if self.overlay == Overlay::Inspector {
+                    self.overlay = Overlay::None;
+                } else if let Some(feat) = self.features.get(self.selected) {
+                    let anchor = feat.anchor();
+                    self.inspect_lat = format!("{:.6}", anchor.lat);
+                    self.inspect_lon = format!("{:.6}", anchor.lon);
+                    self.overlay = Overlay::Inspector;
+                }
+                return Task::none();
+            }
+            Message::InspectName(val) => {
+                if let Some(feat) = self.features.get(self.selected) {
+                    let uid = inspector::feature_uid(feat);
+                    self.objects.entry_mut(uid).name = val;
+                }
+                return Task::none();
+            }
+            Message::InspectRemarks(val) => {
+                if let Some(feat) = self.features.get(self.selected) {
+                    let uid = inspector::feature_uid(feat);
+                    self.objects.entry_mut(uid).remarks = val;
+                }
+                return Task::none();
+            }
+            Message::InspectLat(val) => {
+                self.inspect_lat = val;
+                return Task::none();
+            }
+            Message::InspectLon(val) => {
+                self.inspect_lon = val;
+                return Task::none();
+            }
+            Message::ApplyInspectMove => {
+                if let (Ok(lat), Ok(lon)) = (
+                    self.inspect_lat.trim().parse::<f64>(),
+                    self.inspect_lon.trim().parse::<f64>(),
+                ) && let Some(feat) = self.features.get_mut(self.selected)
+                    && inspector::move_feature(feat, Vertex { lat, lon })
+                {
+                    let uid = inspector::feature_uid(feat);
+                    let meta = self.objects.entry_mut(uid).clone();
+                    let now = otak_cot::CotTime::now().unwrap_or(otak_cot::CotTime::UNIX_EPOCH);
+                    let ev = inspector::update_event(feat, &meta, now);
+                    self.map.center(feat.anchor());
+                    return Task::perform(live::send_event(ev), Message::ChatSent);
+                }
+                return Task::none();
+            }
+            Message::DeleteSelected => {
+                if self.selected < self.features.len() {
+                    let removed = self.features.remove(self.selected);
+                    let uid = inspector::feature_uid(&removed);
+                    self.objects.mark_deleted(uid);
+                    self.selected = self.selected.min(self.features.len().saturating_sub(1));
+                    self.overlay = Overlay::None;
+                    let now = otak_cot::CotTime::now().unwrap_or(otak_cot::CotTime::UNIX_EPOCH);
+                    let ev = inspector::delete_event(uid, now);
+                    return Task::perform(live::send_event(ev), Message::ChatSent);
+                }
+                return Task::none();
+            }
             Message::ToggleChat => {
                 self.overlay = if self.overlay == Overlay::Chat {
                     Overlay::None
@@ -347,8 +426,10 @@ impl App {
                         self.status = "Connected";
                         let more = records.len() == otak_pins::PAGE_SIZE;
                         for (id, feature) in records {
-                            self.selected = self.features.len();
-                            self.features.push(feature);
+                            if !self.objects.is_deleted(inspector::feature_uid(&feature)) {
+                                self.selected = self.features.len();
+                                self.features.push(feature);
+                            }
                             self.cursor = id;
                         }
                         if more {
@@ -556,7 +637,52 @@ impl App {
         .into()
     }
 
+    fn inspector_panel(&self) -> Element<'_, Message> {
+        let Some(feat) = self.features.get(self.selected) else {
+            return Space::new(0, 0).into();
+        };
+        let uid = inspector::feature_uid(feat);
+        let meta = self.objects.metadata.get(&uid);
+        let name = meta.map_or("", |m| m.name.as_str());
+        let remarks = meta.map_or("", |m| m.remarks.as_str());
+        container(
+            column![
+                row![
+                    text("Object Inspector").size(18),
+                    horizontal_space(),
+                    button("×")
+                        .on_press(Message::ToggleInspector)
+                        .style(button::text)
+                ]
+                .align_y(Alignment::Center),
+                text(format!("UID: {uid}")).size(11),
+                text_input("Name / Callsign", name).on_input(Message::InspectName),
+                text_input("Remarks", remarks).on_input(Message::InspectRemarks),
+                row![
+                    text_input("Lat", &self.inspect_lat).on_input(Message::InspectLat),
+                    text_input("Lon", &self.inspect_lon).on_input(Message::InspectLon),
+                ]
+                .spacing(6),
+                row![
+                    button("Move / Save").on_press(Message::ApplyInspectMove),
+                    button("Delete")
+                        .style(button::danger)
+                        .on_press(Message::DeleteSelected),
+                ]
+                .spacing(8),
+            ]
+            .spacing(8),
+        )
+        .width(340)
+        .padding(12)
+        .style(container::rounded_box)
+        .into()
+    }
+
     fn panel(&self) -> Element<'_, Message> {
+        if self.overlay == Overlay::Inspector {
+            return self.inspector_panel();
+        }
         if self.overlay == Overlay::Connections {
             return self.connections_panel();
         }
@@ -684,6 +810,8 @@ impl App {
             button(text(chat_label)).on_press(Message::ToggleChat),
             button("Contacts").on_press(Message::ToggleContacts),
             button("Connect").on_press(Message::ToggleConnections),
+            button("Inspect")
+                .on_press_maybe((!self.features.is_empty()).then_some(Message::ToggleInspector)),
             horizontal_space()
         ]
         .spacing(10)
