@@ -1,4 +1,6 @@
 mod chat;
+#[allow(dead_code)]
+mod connections;
 mod editor;
 mod live;
 mod map;
@@ -7,6 +9,7 @@ mod network;
 mod tactical;
 
 use chat::ChatLog;
+use connections::ConnectionManager;
 use editor::Editor;
 use iced::{
     Alignment, Element, Fill, Point, Size, Subscription, Task, Theme, Vector, color,
@@ -72,6 +75,11 @@ enum Message {
     ChatSent(Result<(), String>),
     ToggleChat,
     ToggleContacts,
+    ToggleConnections,
+    SelectProfile(usize),
+    SetProfileAddress(String),
+    ToggleProfileTls,
+    ToggleChannel(String),
 }
 
 struct App {
@@ -94,6 +102,7 @@ struct App {
     drafts: HashMap<String, String>,
     chat_error: Option<String>,
     overlay: Overlay,
+    connections: ConnectionManager,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +110,7 @@ enum Overlay {
     None,
     Chat,
     Contacts,
+    Connections,
 }
 
 fn draft_key(conversation: Option<&str>) -> String {
@@ -160,6 +170,7 @@ impl App {
             drafts: HashMap::new(),
             chat_error: None,
             overlay: Overlay::None,
+            connections: ConnectionManager::default(),
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -241,9 +252,17 @@ impl App {
                 return self.sync();
             }
             Message::Live(event) => {
-                self.live.apply(&event);
-                if self.chat.receive(&event, "otak-map-gui") {
-                    self.chat_error = None;
+                let group = event.detail.get("__group").and_then(|g| {
+                    g.attrs
+                        .iter()
+                        .find(|(k, _)| k == "name")
+                        .map(|(_, v)| v.as_str())
+                });
+                if self.connections.accepts_group(group) {
+                    self.live.apply(&event);
+                    if self.chat.receive(&event, "otak-map-gui") {
+                        self.chat_error = None;
+                    }
                 }
                 return Task::none();
             }
@@ -265,6 +284,31 @@ impl App {
                 } else {
                     Overlay::Contacts
                 };
+                return Task::none();
+            }
+            Message::ToggleConnections => {
+                self.overlay = if self.overlay == Overlay::Connections {
+                    Overlay::None
+                } else {
+                    Overlay::Connections
+                };
+                return Task::none();
+            }
+            Message::SelectProfile(idx) => {
+                self.connections.select_profile(idx);
+                return Task::none();
+            }
+            Message::SetProfileAddress(addr) => {
+                self.connections.active_mut().address = addr;
+                return Task::none();
+            }
+            Message::ToggleProfileTls => {
+                let active = self.connections.active_mut();
+                active.use_tls = !active.use_tls;
+                return Task::none();
+            }
+            Message::ToggleChannel(ch) => {
+                self.connections.toggle_channel(&ch);
                 return Task::none();
             }
             Message::ToggleChat => {
@@ -452,7 +496,70 @@ impl App {
         .into()
     }
 
+    fn connections_panel(&self) -> Element<'_, Message> {
+        let active = self.connections.active();
+        let mut profiles_row = row![].spacing(6);
+        for (idx, profile) in self.connections.profiles.iter().enumerate() {
+            let selected = idx == self.connections.active_index;
+            profiles_row = profiles_row.push(
+                button(text(&profile.name).size(13))
+                    .style(if selected {
+                        button::primary
+                    } else {
+                        button::secondary
+                    })
+                    .on_press(Message::SelectProfile(idx)),
+            );
+        }
+        let mut channels = row![].spacing(6);
+        for ch in &self.connections.known_channels {
+            let on = active.active_channels.contains(ch);
+            channels = channels.push(
+                button(text(ch).size(12))
+                    .style(if on {
+                        button::primary
+                    } else {
+                        button::secondary
+                    })
+                    .on_press(Message::ToggleChannel(ch.clone())),
+            );
+        }
+        container(
+            column![
+                row![
+                    text("Connections").size(18),
+                    horizontal_space(),
+                    button("×")
+                        .on_press(Message::ToggleConnections)
+                        .style(button::text)
+                ]
+                .align_y(Alignment::Center),
+                profiles_row,
+                text_input("host:port", &active.address).on_input(Message::SetProfileAddress),
+                row![
+                    button(if active.use_tls {
+                        "TLS: On"
+                    } else {
+                        "TLS: Off (plain)"
+                    })
+                    .style(button::secondary)
+                    .on_press(Message::ToggleProfileTls),
+                ],
+                text("Active Channels").size(14).color(color!(0x9e_cb_ff)),
+                channels,
+            ]
+            .spacing(8),
+        )
+        .width(340)
+        .padding(12)
+        .style(container::rounded_box)
+        .into()
+    }
+
     fn panel(&self) -> Element<'_, Message> {
+        if self.overlay == Overlay::Connections {
+            return self.connections_panel();
+        }
         if self.overlay == Overlay::Contacts {
             return self.contacts_panel();
         }
@@ -576,6 +683,7 @@ impl App {
             text(status).size(15).color(accent),
             button(text(chat_label)).on_press(Message::ToggleChat),
             button("Contacts").on_press(Message::ToggleContacts),
+            button("Connect").on_press(Message::ToggleConnections),
             horizontal_space()
         ]
         .spacing(10)
