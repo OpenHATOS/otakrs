@@ -1,0 +1,10 @@
+# Default otak-server configuration for container and package deployments.
+data_dir = "/var/lib/otak-server"
+db_path = "/var/lib/otak-server/otak-server.redb"
+
+[network]
+cot_tls_bind = "0.0.0.0:8089"
+marti_mtls_bind = "0.0.0.0:8443"
+enroll_tls_bind = "0.0.0.0:8446"
+# Plain TCP on 8087 is disabled by default; enable only for isolated development.
+insecure_tcp_bind = ""

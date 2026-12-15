@@ -1,0 +1,22 @@
+services:
+  otak-server:
+    image: ghcr.io/openhatos/otak-server:latest
+    build:
+      context: ../..
+      dockerfile: packaging/oci/Dockerfile.otak-server
+    restart: unless-stopped
+    ports:
+      - "8089:8089"
+      - "8443:8443"
+      - "8446:8446"
+    volumes:
+      - otak-data:/var/lib/otak-server
+      - ./server.toml:/etc/otak-server/server.toml:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  otak-data:

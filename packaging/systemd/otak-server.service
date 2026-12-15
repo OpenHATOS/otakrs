@@ -1,0 +1,32 @@
+[Unit]
+Description=otak-server TAK-compatible CoT router and Marti API server
+Documentation=https://github.com/OpenHATOS/otakrs/wiki
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=otak
+Group=otak
+ExecStart=/usr/bin/otak-server
+Restart=on-failure
+RestartSec=5
+StateDirectory=otak-server
+ConfigurationDirectory=otak-server
+WorkingDirectory=/var/lib/otak-server
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/otak-server
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

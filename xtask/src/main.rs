@@ -11,6 +11,9 @@ enum DistFormat {
     Rpm,
     AppImage,
     Oci,
+    ServerDeb,
+    ServerRpm,
+    ServerOci,
 }
 
 impl DistFormat {
@@ -21,8 +24,11 @@ impl DistFormat {
             "rpm" => Ok(Self::Rpm),
             "appimage" => Ok(Self::AppImage),
             "oci" | "docker" => Ok(Self::Oci),
+            "server-deb" => Ok(Self::ServerDeb),
+            "server-rpm" => Ok(Self::ServerRpm),
+            "server-oci" => Ok(Self::ServerOci),
             other => Err(format!(
-                "unknown dist format `{other}` (expected tarball, deb, rpm, appimage, or oci)"
+                "unknown dist format `{other}` (expected tarball, deb, rpm, appimage, oci, server-deb, server-rpm, or server-oci)"
             )),
         }
     }
@@ -52,7 +58,7 @@ impl Step {
 }
 
 fn usage() -> &'static str {
-    "Usage: cargo xtask dist <format> [--dry-run]\n\nFormats:\n  tarball   Build release CLI archive in target/dist/\n  deb       Build Debian package via cargo-deb\n  rpm       Build RPM package via cargo-generate-rpm\n  appimage  Build AppImage via linuxdeploy\n  oci       Build static musl OCI image ghcr.io/openhatos/otak"
+    "Usage: cargo xtask dist <format> [--dry-run]\n\nFormats:\n  tarball     Build release CLI archive in target/dist/\n  deb         Build CLI Debian package via cargo-deb\n  rpm         Build CLI RPM package via cargo-generate-rpm\n  appimage    Build CLI AppImage via linuxdeploy\n  oci         Build static musl OCI image ghcr.io/openhatos/otak\n  server-deb  Build otak-server Debian package via cargo-deb\n  server-rpm  Build otak-server RPM package via cargo-generate-rpm\n  server-oci  Build static musl OCI image ghcr.io/openhatos/otak-server"
 }
 
 fn plan(format: DistFormat) -> Vec<Step> {
@@ -123,6 +129,53 @@ fn plan(format: DistFormat) -> Vec<Step> {
                 ".",
             ],
         )],
+        DistFormat::ServerDeb | DistFormat::ServerRpm | DistFormat::ServerOci => {
+            plan_server(format)
+        }
+    }
+}
+
+fn plan_server(format: DistFormat) -> Vec<Step> {
+    match format {
+        DistFormat::ServerDeb => vec![Step::new(
+            "cargo",
+            &[
+                "deb",
+                "--locked",
+                "-p",
+                "otak-server",
+                "--output",
+                "target/dist",
+            ],
+        )],
+        DistFormat::ServerRpm => vec![
+            Step::new(
+                "cargo",
+                &["build", "--locked", "--release", "-p", "otak-server"],
+            ),
+            Step::new(
+                "cargo",
+                &[
+                    "generate-rpm",
+                    "-p",
+                    "apps/otak-server",
+                    "-o",
+                    "target/dist",
+                ],
+            ),
+        ],
+        DistFormat::ServerOci => vec![Step::new(
+            "docker",
+            &[
+                "build",
+                "-f",
+                "packaging/oci/Dockerfile.otak-server",
+                "-t",
+                "ghcr.io/openhatos/otak-server:local",
+                ".",
+            ],
+        )],
+        _ => unreachable!("non-server format passed to plan_server"),
     }
 }
 
@@ -192,12 +245,33 @@ mod tests {
         assert_eq!(DistFormat::parse("rpm").unwrap(), DistFormat::Rpm);
         assert_eq!(DistFormat::parse("appimage").unwrap(), DistFormat::AppImage);
         assert_eq!(DistFormat::parse("oci").unwrap(), DistFormat::Oci);
+        assert_eq!(
+            DistFormat::parse("server-deb").unwrap(),
+            DistFormat::ServerDeb
+        );
+        assert_eq!(
+            DistFormat::parse("server-rpm").unwrap(),
+            DistFormat::ServerRpm
+        );
+        assert_eq!(
+            DistFormat::parse("server-oci").unwrap(),
+            DistFormat::ServerOci
+        );
         assert!(DistFormat::parse("msi").is_err());
     }
 
     #[test]
     fn dry_run_plans_succeed_for_all_formats() {
-        for format in ["tarball", "deb", "rpm", "appimage", "oci"] {
+        for format in [
+            "tarball",
+            "deb",
+            "rpm",
+            "appimage",
+            "oci",
+            "server-deb",
+            "server-rpm",
+            "server-oci",
+        ] {
             let args = vec!["dist".into(), format.into(), "--dry-run".into()];
             run_args(&args).unwrap();
         }
@@ -206,8 +280,31 @@ mod tests {
     #[test]
     fn packaging_assets_exist() {
         let root = workspace_root();
-        assert!(root.join("packaging/linux/otak.desktop").is_file());
-        assert!(root.join("packaging/linux/otak.svg").is_file());
-        assert!(root.join("packaging/oci/Dockerfile.otak").is_file());
+        for rel in [
+            "packaging/linux/otak.desktop",
+            "packaging/linux/otak.svg",
+            "packaging/oci/Dockerfile.otak",
+            "packaging/oci/Dockerfile.otak-server",
+            "packaging/compose/compose.yaml",
+            "packaging/compose/server.toml",
+            "packaging/systemd/otak-server.service",
+            "packaging/systemd/otak-server.sysusers",
+            "packaging/systemd/otak-server.tmpfiles",
+        ] {
+            assert!(root.join(rel).is_file(), "missing packaging asset: {rel}");
+        }
+
+        let unit = std::fs::read_to_string(root.join("packaging/systemd/otak-server.service"))
+            .expect("read systemd unit");
+        assert!(unit.contains("User=otak"));
+        assert!(unit.contains("ProtectSystem=strict"));
+        assert!(unit.contains("NoNewPrivileges=yes"));
+
+        let compose = std::fs::read_to_string(root.join("packaging/compose/compose.yaml"))
+            .expect("read compose.yaml");
+        assert!(compose.contains("ghcr.io/openhatos/otak-server"));
+        assert!(compose.contains("8089:8089"));
+        assert!(compose.contains("8443:8443"));
+        assert!(compose.contains("8446:8446"));
     }
 }
