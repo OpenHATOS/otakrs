@@ -9,6 +9,7 @@ mod gis;
 mod inspector;
 mod live;
 mod map;
+mod measure;
 mod missions;
 mod network;
 #[allow(dead_code)]
@@ -127,6 +128,8 @@ enum Message {
     MissionNameInput(String),
     AddMission,
     ToggleMission(usize),
+    ToggleMeasure,
+    ClearMeasure,
 }
 
 #[expect(
@@ -176,6 +179,9 @@ struct App {
     pkg_path: String,
     mission_input: String,
     pkg_status: Option<String>,
+    measure: measure::MeasureState,
+    geofences: measure::GeofenceMonitor,
+    fence_notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,6 +276,9 @@ impl App {
             pkg_path: String::new(),
             mission_input: String::new(),
             pkg_status: None,
+            measure: measure::MeasureState::default(),
+            geofences: measure::GeofenceMonitor::default(),
+            fence_notice: None,
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -360,7 +369,24 @@ impl App {
                         .map(|(_, v)| v.as_str())
                 });
                 if self.connections.accepts_group(group) {
-                    self.live.apply(&event);
+                    if self.live.apply(&event) {
+                        for ev in self.geofences.evaluate(
+                            &event.uid,
+                            Vertex {
+                                lat: event.point.lat,
+                                lon: event.point.lon,
+                            },
+                        ) {
+                            self.fence_notice = Some(match ev {
+                                measure::GeofenceEvent::Entered { fence, uid } => {
+                                    format!("Geofence ENTER: {uid} -> {fence}")
+                                }
+                                measure::GeofenceEvent::Exited { fence, uid } => {
+                                    format!("Geofence EXIT: {uid} <- {fence}")
+                                }
+                            });
+                        }
+                    }
                     if self.chat.receive_in_rooms(
                         &event,
                         "otak-map-gui",
@@ -561,6 +587,10 @@ impl App {
                 return Task::none();
             }
             Message::Click(v) => {
+                if self.measure.active {
+                    self.measure.points.push(v);
+                    return Task::none();
+                }
                 let feature = self.editor.click(v);
                 return self.publish(feature);
             }
@@ -804,6 +834,17 @@ impl App {
             }
             Message::ToggleMission(idx) => {
                 self.missions.toggle_mission(idx);
+                return Task::none();
+            }
+            Message::ToggleMeasure => {
+                self.measure.active = !self.measure.active;
+                if !self.measure.active {
+                    self.measure.points.clear();
+                }
+                return Task::none();
+            }
+            Message::ClearMeasure => {
+                self.measure.points.clear();
                 return Task::none();
             }
         }
@@ -1362,6 +1403,13 @@ impl App {
             button("Packages")
                 .style(button::secondary)
                 .on_press(Message::TogglePackages),
+            button("Measure")
+                .style(if self.measure.active {
+                    button::primary
+                } else {
+                    button::secondary
+                })
+                .on_press(Message::ToggleMeasure),
             button("Ring 500m")
                 .style(button::secondary)
                 .on_press_maybe((!self.features.is_empty()).then_some(Message::DropRangeRing)),
@@ -1444,7 +1492,19 @@ impl App {
             .padding([0, 16])
             .height(FOOTER)
             .align_y(Alignment::Center);
-        if self.editor.kind != Kind::Pin {
+        if self.measure.active {
+            footer = footer
+                .push(
+                    text(self.measure.summary())
+                        .size(14)
+                        .color(color!(0xff_c1_07)),
+                )
+                .push(
+                    button("Clear")
+                        .style(button::secondary)
+                        .on_press(Message::ClearMeasure),
+                );
+        } else if self.editor.kind != Kind::Pin {
             footer = footer.push(self.editor.controls());
         } else if let Some(feature) = self.features.get(self.selected) {
             let pin = feature.anchor();
@@ -1479,6 +1539,9 @@ impl App {
         } else {
             footer = footer
                 .push(text("Click to drop a pin   ·   Drag to pan   ·   Scroll to zoom").size(15));
+        }
+        if let Some(notice) = &self.fence_notice {
+            footer = footer.push(text(notice).size(13).color(color!(0xff_90_60)));
         }
         let coord_readout = self.cursor_pos.map_or_else(
             || "—".to_owned(),

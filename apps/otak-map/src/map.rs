@@ -420,6 +420,9 @@ impl canvas::Program<Message> for App {
             true,
             true,
         );
+        if self.measure.active && !self.measure.points.is_empty() {
+            draw_measure(self.map, &mut frame, &self.measure.points);
+        }
         vec![frame.into_geometry()]
     }
 }
@@ -490,6 +493,33 @@ fn draw_grid(map: Viewport, frame: &mut Frame, bounds: Rectangle) {
             frame.stroke(&line, stroke);
         }
         lon += step;
+    }
+}
+
+fn draw_measure(map: Viewport, frame: &mut Frame, points: &[Vertex]) {
+    let screen: Vec<Point> = map
+        .path_points(points)
+        .map(|(x, y)| Point::new(x as f32, y as f32))
+        .collect();
+    let amber = iced::color!(0xff_c1_07);
+    if screen.len() >= 2 {
+        let path = Path::new(|b| {
+            for (i, p) in screen.iter().copied().enumerate() {
+                if i == 0 {
+                    b.move_to(p);
+                } else {
+                    b.line_to(p);
+                }
+            }
+        });
+        frame.stroke(
+            &path,
+            canvas::Stroke::default().with_width(3.0).with_color(amber),
+        );
+    }
+    for p in screen {
+        frame.fill(&Path::circle(p, 5.0), amber);
+        frame.fill(&Path::circle(p, 2.5), Color::BLACK);
     }
 }
 
