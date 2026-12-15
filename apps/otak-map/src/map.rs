@@ -218,6 +218,14 @@ impl canvas::Program<Message> for Base<'_> {
                 frame.draw_image(rect, &tile.handle);
             }
         }
+        let dim = (1.0 - self.0.basemaps.opacity).clamp(0.0, 0.85);
+        if dim > 0.01 {
+            frame.fill_rectangle(
+                Point::ORIGIN,
+                bounds.size(),
+                Color::from_rgba(0.0, 0.0, 0.0, dim),
+            );
+        }
         vec![frame.into_geometry()]
     }
 }
