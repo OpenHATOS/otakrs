@@ -3282,6 +3282,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "otak-wasm"
+version = "0.1.0"
+dependencies = [
+ "otak-client",
+ "otak-cot",
+ "otak-proto",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "owned_ttf_parser"
 version = "0.25.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
