@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OTAK Map
+Comment=Iced desktop tactical map for Cursor-on-Target (CoT) pins, drawings, and live units
+Exec=otak-map
+Icon=io.github.openhatos.Otak
+Terminal=false
+Categories=Network;Geography;Utility;
+StartupWMClass=otak-map
