@@ -1,0 +1,22 @@
+[package]
+name = "otak-server-core"
+description = "Core configuration, identity/group models, and persistent storage for otak-server"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+redb = "2.6.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
