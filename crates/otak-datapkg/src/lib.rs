@@ -94,7 +94,7 @@ impl Manifest {
             match reader.read_event_into(&mut buf) {
                 Ok(XmlEvent::Start(node) | XmlEvent::Empty(node)) => {
                     match node.local_name().as_ref() {
-                        b"Parameter" => {
+                        "Parameter" => {
                             if let (Some(key), Some(val)) =
                                 (attr(&node, "name"), attr(&node, "value"))
                             {
@@ -108,7 +108,7 @@ impl Manifest {
                                 }
                             }
                         }
-                        b"Content" => {
+                        "Content" => {
                             if let Some(zip_entry) = attr(&node, "zipEntry") {
                                 let ignore = attr(&node, "ignore")
                                     .is_some_and(|v| v.eq_ignore_ascii_case("true"));
@@ -290,15 +290,12 @@ impl ConnectionPref {
 
         loop {
             match reader.read_event_into(&mut buf) {
-                Ok(XmlEvent::Start(node)) if node.local_name().as_ref() == b"entry" => {
+                Ok(XmlEvent::Start(node)) if node.local_name().as_ref() == "entry" => {
                     current_key = attr(&node, "key");
                 }
                 Ok(XmlEvent::Text(text)) => {
                     if let Some(key) = current_key.as_deref() {
-                        let val = text
-                            .decode()
-                            .map_err(|err| DataPkgError::Xml(err.to_string()))?
-                            .into_owned();
+                        let val = text.xml_content(XmlVersion::Implicit1_0).into_owned();
                         match key {
                             "description0" => description = val,
                             "connectString0" => connect_string = Some(val),

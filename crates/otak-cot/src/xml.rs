@@ -32,7 +32,7 @@ impl Event {
                 .read_event_into(&mut buf)
                 .map_err(|err| xml_error(&err))?
             {
-                XmlEvent::Start(start) if start.local_name().as_ref() == b"event" => {
+                XmlEvent::Start(start) if start.local_name().as_ref() == "event" => {
                     return parse_event(&mut reader, &start, input);
                 }
                 XmlEvent::Eof => return Err(CotError::MissingAttr("event")),
@@ -119,14 +119,14 @@ fn parse_event(
             .map_err(|err| xml_error(&err))?
         {
             XmlEvent::Start(element) | XmlEvent::Empty(element)
-                if element.local_name().as_ref() == b"point" =>
+                if element.local_name().as_ref() == "point" =>
             {
                 point = Some(parse_point(&element)?);
             }
-            XmlEvent::Start(element) if element.local_name().as_ref() == b"detail" => {
+            XmlEvent::Start(element) if element.local_name().as_ref() == "detail" => {
                 detail = parse_detail(reader, input)?;
             }
-            XmlEvent::End(element) if element.local_name().as_ref() == b"event" => break,
+            XmlEvent::End(element) if element.local_name().as_ref() == "event" => break,
             XmlEvent::Eof => return Err(CotError::Xml("unclosed <event>".into())),
             _ => {}
         }
@@ -183,7 +183,7 @@ impl Detail {
             .read_event_into(&mut Vec::new())
             .map_err(|err| xml_error(&err))?
         {
-            XmlEvent::Start(element) if element.local_name().as_ref() == b"detail" => {
+            XmlEvent::Start(element) if element.local_name().as_ref() == "detail" => {
                 parse_detail(&mut reader, &wrapped)
             }
             _ => Err(CotError::Xml(
@@ -224,7 +224,7 @@ fn parse_detail(reader: &mut Reader<&[u8]>, source: &str) -> Result<Detail, CotE
                 attrs: attributes(&element)?,
                 inner_xml: String::new(),
             }),
-            XmlEvent::End(element) if element.local_name().as_ref() == b"detail" => break,
+            XmlEvent::End(element) if element.local_name().as_ref() == "detail" => break,
             XmlEvent::Eof => return Err(CotError::Xml("unclosed <detail>".into())),
             _ => {}
         }
@@ -249,8 +249,7 @@ fn attributes(start: &BytesStart<'_>) -> Result<Vec<(String, String)>, CotError>
         .attributes()
         .map(|attr| {
             let attr = attr.map_err(|err| CotError::Xml(err.to_string()))?;
-            let name = String::from_utf8(attr.key.as_ref().to_vec())
-                .map_err(|err| CotError::Xml(err.to_string()))?;
+            let name = attr.key.as_ref().to_owned();
             validate_name(&name)?;
             let value = attr
                 .normalized_value(quick_xml::XmlVersion::Implicit1_0)
@@ -262,8 +261,7 @@ fn attributes(start: &BytesStart<'_>) -> Result<Vec<(String, String)>, CotError>
 }
 
 fn decode_name(element: &BytesStart<'_>) -> Result<String, CotError> {
-    let name = String::from_utf8(element.name().as_ref().to_vec())
-        .map_err(|err| CotError::Xml(err.to_string()))?;
+    let name = element.name().as_ref().to_owned();
     validate_name(&name)?;
     Ok(name)
 }

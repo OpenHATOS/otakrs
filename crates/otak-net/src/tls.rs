@@ -51,33 +51,37 @@ fn pkcs12_identity(
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), NetError> {
     let bytes = std::fs::read(path)
         .map_err(|err| NetError::Certificate(format!("{}: {err}", path.display())))?;
-    let keystore =
-        p12_keystore::KeyStore::from_pkcs12(&bytes, passphrase).map_err(|err| match err {
-            p12_keystore::error::Error::MacError(_)
-            | p12_keystore::error::Error::UnpadError
-            | p12_keystore::error::Error::Pkcs5Error(_) => {
-                NetError::Certificate(format!("{}: invalid PKCS#12 passphrase", path.display()))
-            }
-            other => NetError::Certificate(format!("{}: {other}", path.display())),
-        })?;
+    let keystore = p12_keystore::KeyStore::from_pkcs12(
+        &bytes,
+        passphrase,
+        p12_keystore::Pkcs12ImportPolicy::Strict,
+    )
+    .map_err(|err| match err {
+        p12_keystore::error::Error::MacError(_)
+        | p12_keystore::error::Error::UnpadError
+        | p12_keystore::error::Error::Pkcs5Error(_) => {
+            NetError::Certificate(format!("{}: invalid PKCS#12 passphrase", path.display()))
+        }
+        other => NetError::Certificate(format!("{}: {other}", path.display())),
+    })?;
     let Some((_, chain)) = keystore.private_key_chain() else {
         return Err(NetError::Certificate(format!(
             "{}: PKCS#12 bundle contains no client certificate and private key",
             path.display()
         )));
     };
-    if chain.chain().is_empty() {
+    if chain.certs().is_empty() {
         return Err(NetError::Certificate(format!(
             "{}: PKCS#12 bundle contains no client certificate and private key",
             path.display()
         )));
     }
     let certs = chain
-        .chain()
+        .certs()
         .iter()
         .map(|cert| CertificateDer::from(cert.as_der().to_vec()))
         .collect();
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(chain.key().to_vec()));
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(chain.key().as_der().to_vec()));
     Ok((certs, key))
 }
 

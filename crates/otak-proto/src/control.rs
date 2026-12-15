@@ -120,7 +120,7 @@ fn versions(event: &Event) -> Vec<u32> {
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(XmlEvent::Empty(node) | XmlEvent::Start(node))
-                    if node.local_name().as_ref() == b"TakProtocolSupport" =>
+                    if node.local_name().as_ref() == "TakProtocolSupport" =>
                 {
                     if let Some(version) =
                         attribute_of(&node, "version").and_then(|value| value.parse().ok())
@@ -144,7 +144,7 @@ fn attribute(event: &Event, name: &str, attr: &str) -> Option<String> {
         loop {
             match reader.read_event_into(&mut buf).ok()? {
                 XmlEvent::Empty(node) | XmlEvent::Start(node)
-                    if node.local_name().as_ref() == name.as_bytes() =>
+                    if node.local_name().as_ref() == name =>
                 {
                     return attribute_of(&node, attr);
                 }
