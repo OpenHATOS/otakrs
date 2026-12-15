@@ -2845,12 +2845,22 @@ dependencies = [
 name = "otak-server-core"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "otak-datapkg",
+ "otak-marti",
+ "otak-pki",
+ "rcgen",
  "redb",
+ "reqwest",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "subtle",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "x509-parser 0.17.0",
 ]
 
 [[package]]
