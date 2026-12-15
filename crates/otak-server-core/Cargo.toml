@@ -11,7 +11,9 @@ repository.workspace = true
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
 base64 = "0.22"
+otak-cot = { version = "0.1", path = "../otak-cot" }
 otak-datapkg = { version = "0.1", path = "../otak-datapkg" }
+otak-net = { version = "0.1", path = "../otak-net" }
 otak-pki = { version = "0.1", path = "../otak-pki" }
 rcgen = { version = "0.14", features = ["x509-parser"] }
 redb = "2.6.3"
@@ -20,13 +22,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 subtle = "2"
 thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync"] }
 x509-parser = "0.17"
 
 [dev-dependencies]
 otak-marti = { version = "0.1", path = "../otak-marti" }
+otak-proto = { version = "0.1", path = "../otak-proto" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true
