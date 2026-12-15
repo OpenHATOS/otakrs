@@ -1,0 +1,75 @@
+name: Publish API and Rust Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - "crates/**"
+      - "apps/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-docs
+  cancel-in-progress: true
+
+jobs:
+  build-docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Render OpenAPI reference docs
+        run: |
+          npm --prefix api ci --ignore-scripts --no-audit --no-fund
+          mkdir -p site/api
+          npx --prefix api redocly build-docs api/openapi/marti-api.yaml -o site/api/marti.html
+          npx --prefix api redocly build-docs api/openapi/otak-api.yaml -o site/api/otak.html
+          cp api/asyncapi/tak-streams.yaml site/api/tak-streams.yaml
+      - name: Build Rustdoc
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          cargo doc --locked --workspace --all-features --no-deps
+          cp -r target/doc site/rustdoc
+      - name: Write index page
+        run: |
+          cat > site/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+            <head><meta charset="utf-8" /><title>otakrs API Documentation</title></head>
+            <body>
+              <h1>otakrs Documentation</h1>
+              <ul>
+                <li><a href="api/marti.html">Marti REST API (OpenAPI 3.1)</a></li>
+                <li><a href="api/otak.html">otak-server Web API (OpenAPI 3.1)</a></li>
+                <li><a href="api/tak-streams.yaml">TAK Streams (AsyncAPI)</a></li>
+                <li><a href="rustdoc/otak_cot/index.html">Rust API Docs (rustdoc)</a></li>
+              </ul>
+            </body>
+          </html>
+          EOF
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build-docs
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
