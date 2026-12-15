@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OTAK TUI
+Comment=Terminal user interface client for TAK streams and mesh
+Exec=otak-tui
+Icon=otak
+Terminal=true
+Categories=Network;ConsoleOnly;

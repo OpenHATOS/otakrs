@@ -3269,6 +3269,7 @@ dependencies = [
  "otak-client",
  "otak-cot",
  "otak-net",
+ "otak-server-core",
  "ratatui",
  "tokio",
 ]
