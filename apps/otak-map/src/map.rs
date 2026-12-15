@@ -321,6 +321,7 @@ impl canvas::Program<Message> for App {
         if self.show_grid {
             draw_grid(self.map, &mut frame, bounds);
         }
+        draw_overlays(self, &mut frame, bounds);
         for (i, feature) in self.features.iter().enumerate() {
             if let Feature::Drawing(drawing) = feature {
                 self.map.draw_path(
@@ -416,6 +417,33 @@ impl canvas::Program<Message> for App {
             true,
         );
         vec![frame.into_geometry()]
+    }
+}
+
+fn draw_overlays(app: &App, frame: &mut Frame, bounds: Rectangle) {
+    for feature in app.overlays.visible_features() {
+        match feature {
+            Feature::Drawing(drawing) => {
+                app.map
+                    .draw_path(frame, drawing.vertices(), feature.kind(), false, false);
+            }
+            Feature::Pin(pin) => {
+                for tip in app.map.positions(Vertex {
+                    lat: pin.lat,
+                    lon: pin.lon,
+                }) {
+                    if tip.y >= 0. && tip.y <= bounds.height {
+                        frame.fill(&Path::circle(tip, 6.), iced::color!(0x2b_b8_84));
+                        frame.stroke(
+                            &Path::circle(tip, 6.),
+                            canvas::Stroke::default()
+                                .with_width(1.5)
+                                .with_color(Color::WHITE),
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 

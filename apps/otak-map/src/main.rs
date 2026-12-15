@@ -4,6 +4,7 @@ mod chat;
 mod connections;
 mod coords;
 mod editor;
+mod gis;
 #[allow(dead_code)]
 mod inspector;
 mod live;
@@ -103,6 +104,13 @@ enum Message {
     SubmitGoto,
     CycleBasemap,
     CycleBasemapOpacity,
+    ToggleOverlays,
+    OverlayPathInput(String),
+    ImportOverlayFile,
+    ToggleLayer(usize),
+    RemoveLayer(usize),
+    ExportGeoJson,
+    ExportKml,
 }
 
 struct App {
@@ -135,6 +143,9 @@ struct App {
     show_grid: bool,
     goto_input: String,
     basemaps: basemaps::BasemapManager,
+    overlays: gis::OverlayStore,
+    overlay_path: String,
+    overlay_status: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +155,7 @@ enum Overlay {
     Contacts,
     Connections,
     Inspector,
+    Overlays,
 }
 
 fn draft_key(conversation: Option<&str>) -> String {
@@ -213,6 +225,9 @@ impl App {
             show_grid: false,
             goto_input: String::new(),
             basemaps: basemaps::BasemapManager::default(),
+            overlays: gis::OverlayStore::default(),
+            overlay_path: String::new(),
+            overlay_status: None,
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -580,6 +595,55 @@ impl App {
                 self.basemaps.cycle_opacity();
                 return Task::none();
             }
+            Message::ToggleOverlays => {
+                self.overlay = if self.overlay == Overlay::Overlays {
+                    Overlay::None
+                } else {
+                    Overlay::Overlays
+                };
+                return Task::none();
+            }
+            Message::OverlayPathInput(val) => {
+                self.overlay_path = val;
+                return Task::none();
+            }
+            Message::ImportOverlayFile => {
+                let path = std::path::PathBuf::from(self.overlay_path.trim());
+                match self.overlays.import_file(&path) {
+                    Ok(count) => {
+                        self.overlay_status = Some(format!("Imported {count} features"));
+                        self.overlay_path.clear();
+                    }
+                    Err(err) => {
+                        self.overlay_status = Some(err);
+                    }
+                }
+                return Task::none();
+            }
+            Message::ToggleLayer(idx) => {
+                self.overlays.toggle(idx);
+                return Task::none();
+            }
+            Message::RemoveLayer(idx) => {
+                self.overlays.remove(idx);
+                return Task::none();
+            }
+            Message::ExportGeoJson => {
+                let data = gis::export_geojson(&self.features);
+                self.overlay_status = match std::fs::write("otak-map-export.geojson", data) {
+                    Ok(()) => Some("Exported otak-map-export.geojson".to_owned()),
+                    Err(e) => Some(format!("Export failed: {e}")),
+                };
+                return Task::none();
+            }
+            Message::ExportKml => {
+                let data = gis::export_kml("OTAK Map", &self.features);
+                self.overlay_status = match std::fs::write("otak-map-export.kml", data) {
+                    Ok(()) => Some("Exported otak-map-export.kml".to_owned()),
+                    Err(e) => Some(format!("Export failed: {e}")),
+                };
+                return Task::none();
+            }
         }
         let visible: HashSet<_> = self.map.tiles().map(|(key, _)| key).collect();
         self.tiles.retain(|key, _| visible.contains(key));
@@ -759,7 +823,70 @@ impl App {
         .into()
     }
 
+    fn overlays_panel(&self) -> Element<'_, Message> {
+        let mut layers = column![].spacing(6);
+        for (idx, layer) in self.overlays.layers.iter().enumerate() {
+            layers = layers.push(
+                row![
+                    button(if layer.visible { "Hide" } else { "Show" })
+                        .style(if layer.visible {
+                            button::primary
+                        } else {
+                            button::secondary
+                        })
+                        .on_press(Message::ToggleLayer(idx)),
+                    text(format!("{} ({})", layer.name, layer.features.len())).size(13),
+                    horizontal_space(),
+                    button("×")
+                        .style(button::text)
+                        .on_press(Message::RemoveLayer(idx)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
+        let mut content = column![
+            row![
+                text("GIS Overlays").size(18),
+                horizontal_space(),
+                button("×")
+                    .on_press(Message::ToggleOverlays)
+                    .style(button::text)
+            ]
+            .align_y(Alignment::Center),
+            row![
+                text_input("Path to .geojson or .kml", &self.overlay_path)
+                    .on_input(Message::OverlayPathInput)
+                    .on_submit(Message::ImportOverlayFile),
+                button("Import").on_press(Message::ImportOverlayFile),
+            ]
+            .spacing(6),
+            row![
+                button("Export GeoJSON")
+                    .style(button::secondary)
+                    .on_press(Message::ExportGeoJson),
+                button("Export KML")
+                    .style(button::secondary)
+                    .on_press(Message::ExportKml),
+            ]
+            .spacing(6),
+            layers,
+        ]
+        .spacing(8);
+        if let Some(status) = &self.overlay_status {
+            content = content.push(text(status).size(12).color(color!(0x9e_cb_ff)));
+        }
+        container(content)
+            .width(340)
+            .padding(12)
+            .style(container::rounded_box)
+            .into()
+    }
+
     fn panel(&self) -> Element<'_, Message> {
+        if self.overlay == Overlay::Overlays {
+            return self.overlays_panel();
+        }
         if self.overlay == Overlay::Inspector {
             return self.inspector_panel();
         }
@@ -893,6 +1020,9 @@ impl App {
             button("Connect").on_press(Message::ToggleConnections),
             button("Inspect")
                 .on_press_maybe((!self.features.is_empty()).then_some(Message::ToggleInspector)),
+            button("Overlays")
+                .style(button::secondary)
+                .on_press(Message::ToggleOverlays),
             button("Ring 500m")
                 .style(button::secondary)
                 .on_press_maybe((!self.features.is_empty()).then_some(Message::DropRangeRing)),
