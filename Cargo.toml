@@ -3,6 +3,7 @@ members = [
     "apps/otak-cli",
     "apps/otak-map",
     "apps/otak-server",
+    "crates/otak-client",
     "crates/otak-cot",
     "crates/otak-datapkg",
     "crates/otak-marti",
