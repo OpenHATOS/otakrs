@@ -309,6 +309,7 @@ impl canvas::Program<Message> for App {
             mouse::Interaction::default()
         }
     }
+    #[expect(clippy::too_many_lines, reason = "canvas draw dispatch")]
     fn draw(
         &self,
         _: &Drag,
@@ -382,6 +383,9 @@ impl canvas::Program<Message> for App {
             }
         }
         for unit in self.live.units.values() {
+            if self.show_trails && unit.trail.len() >= 2 {
+                draw_trail(self.map, &mut frame, &unit.trail);
+            }
             let Some(point) = self
                 .map
                 .positions(Vertex {
@@ -489,6 +493,25 @@ fn draw_grid(map: Viewport, frame: &mut Frame, bounds: Rectangle) {
     }
 }
 
+fn draw_trail(map: Viewport, frame: &mut Frame, trail: &[Vertex]) {
+    let path = Path::new(|builder| {
+        for (idx, (x, y)) in map.path_points(trail).enumerate() {
+            let pt = Point::new(x as f32, y as f32);
+            if idx == 0 {
+                builder.move_to(pt);
+            } else {
+                builder.line_to(pt);
+            }
+        }
+    });
+    frame.stroke(
+        &path,
+        canvas::Stroke::default()
+            .with_width(2.0)
+            .with_color(Color::from_rgba(0.5, 0.88, 1.0, 0.7)),
+    );
+}
+
 fn draw_2525_unit(frame: &mut Frame, unit: &crate::live::LiveUnit, point: Point) {
     let badge = crate::tactical::classify_2525(&unit.cot_type);
     let (fill, sym_path) = match badge.affiliation {
@@ -521,6 +544,16 @@ fn draw_2525_unit(frame: &mut Frame, unit: &crate::live::LiveUnit, point: Point)
             .with_width(1.5)
             .with_color(Color::BLACK),
     );
+    if let Some(course) = unit.course_deg {
+        let rad = course.to_radians();
+        let tip = point + Vector::new((rad.sin() * 18.0) as f32, (-rad.cos() * 18.0) as f32);
+        frame.stroke(
+            &Path::line(point, tip),
+            canvas::Stroke::default()
+                .with_width(2.0)
+                .with_color(Color::WHITE),
+        );
+    }
     frame.fill_text(canvas::Text {
         content: unit.callsign.clone(),
         position: point + Vector::new(12., -6.),

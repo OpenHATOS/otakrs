@@ -9,6 +9,8 @@ use std::env;
 use std::path::PathBuf;
 use std::time::Duration;
 
+const MAX_TRAIL_POINTS: usize = 64;
+
 /// One remote unit from a `CoT` position report.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveUnit {
@@ -20,6 +22,10 @@ pub struct LiveUnit {
     pub stale: i64,
     pub group: Option<String>,
     pub role: Option<String>,
+    pub course_deg: Option<f64>,
+    pub speed_mps: Option<f64>,
+    pub battery_pct: Option<u8>,
+    pub trail: Vec<otak_cot::Vertex>,
 }
 
 /// Latest position per UID.
@@ -40,6 +46,34 @@ impl LiveFeed {
         {
             return false;
         }
+        let mut trail = self
+            .units
+            .get(&event.uid)
+            .map_or_else(Vec::new, |prev| prev.trail.clone());
+        let pos = otak_cot::Vertex {
+            lat: event.point.lat,
+            lon: event.point.lon,
+        };
+        if trail.last().copied() != Some(pos) {
+            if trail.len() >= MAX_TRAIL_POINTS {
+                trail.remove(0);
+            }
+            trail.push(pos);
+        }
+        let track = event.detail.get("track");
+        let course_deg = track
+            .and_then(|t| attr(t, "course"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite());
+        let speed_mps = track
+            .and_then(|t| attr(t, "speed"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite());
+        let battery_pct = event
+            .detail
+            .get("status")
+            .and_then(|s| attr(s, "battery"))
+            .and_then(|v| v.parse::<u8>().ok());
         let unit = LiveUnit {
             uid: event.uid.clone(),
             callsign: event
@@ -60,6 +94,10 @@ impl LiveFeed {
                 .detail
                 .get("__group")
                 .and_then(|group| attr(group, "role")),
+            course_deg,
+            speed_mps,
+            battery_pct,
+            trail,
         };
         let changed = self.units.get(&unit.uid) != Some(&unit);
         self.units.insert(unit.uid.clone(), unit);
@@ -262,5 +300,42 @@ mod tests {
         bad.point.lat = f64::NAN;
         assert!(!feed.apply(&bad));
         assert_eq!(feed.units.len(), 0);
+    }
+
+    #[test]
+    fn parses_telemetry_and_records_bounded_breadcrumbs() {
+        let mut feed = LiveFeed::default();
+        let mut ev = unit("u1", "ALPHA", 38.89, -77.04, 10_000);
+        ev.detail.elements.push(Element {
+            name: "track".into(),
+            attrs: vec![
+                ("course".into(), "135.5".into()),
+                ("speed".into(), "12.4".into()),
+            ],
+            inner_xml: String::new(),
+        });
+        ev.detail.elements.push(Element {
+            name: "status".into(),
+            attrs: vec![("battery".into(), "82".into())],
+            inner_xml: String::new(),
+        });
+        assert!(feed.apply(&ev));
+        let u = &feed.units["u1"];
+        assert_eq!(u.course_deg, Some(135.5));
+        assert_eq!(u.speed_mps, Some(12.4));
+        assert_eq!(u.battery_pct, Some(82));
+        assert_eq!(u.trail.len(), 1);
+
+        for i in 1..=70 {
+            let next = unit(
+                "u1",
+                "ALPHA",
+                38.89 + f64::from(i) * 0.001,
+                -77.04,
+                10_000 + i64::from(i),
+            );
+            feed.apply(&next);
+        }
+        assert_eq!(feed.units["u1"].trail.len(), MAX_TRAIL_POINTS);
     }
 }

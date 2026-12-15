@@ -111,8 +111,19 @@ enum Message {
     RemoveLayer(usize),
     ExportGeoJson,
     ExportKml,
+    ToggleTrails,
+    ToggleSelfSa,
+    SelfCallsign(String),
+    SelfTeam(String),
+    SelfLat(String),
+    SelfLon(String),
+    BroadcastSelfSa,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent UI display toggles"
+)]
 struct App {
     network: Arc<Network>,
     map: Viewport,
@@ -146,6 +157,11 @@ struct App {
     overlays: gis::OverlayStore,
     overlay_path: String,
     overlay_status: Option<String>,
+    show_trails: bool,
+    self_callsign: String,
+    self_team: String,
+    self_lat: String,
+    self_lon: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +172,7 @@ enum Overlay {
     Connections,
     Inspector,
     Overlays,
+    SelfSa,
 }
 
 fn draft_key(conversation: Option<&str>) -> String {
@@ -228,6 +245,11 @@ impl App {
             overlays: gis::OverlayStore::default(),
             overlay_path: String::new(),
             overlay_status: None,
+            show_trails: true,
+            self_callsign: "OTAK-MAP".to_owned(),
+            self_team: "Cyan".to_owned(),
+            self_lat: "38.8977".to_owned(),
+            self_lon: "-77.0365".to_owned(),
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -644,6 +666,61 @@ impl App {
                 };
                 return Task::none();
             }
+            Message::ToggleTrails => {
+                self.show_trails = !self.show_trails;
+                return Task::none();
+            }
+            Message::ToggleSelfSa => {
+                self.overlay = if self.overlay == Overlay::SelfSa {
+                    Overlay::None
+                } else {
+                    Overlay::SelfSa
+                };
+                return Task::none();
+            }
+            Message::SelfCallsign(val) => {
+                self.self_callsign = val;
+                return Task::none();
+            }
+            Message::SelfTeam(val) => {
+                self.self_team = val;
+                return Task::none();
+            }
+            Message::SelfLat(val) => {
+                self.self_lat = val;
+                return Task::none();
+            }
+            Message::SelfLon(val) => {
+                self.self_lon = val;
+                return Task::none();
+            }
+            Message::BroadcastSelfSa => {
+                if let (Ok(lat), Ok(lon)) = (
+                    self.self_lat.trim().parse::<f64>(),
+                    self.self_lon.trim().parse::<f64>(),
+                ) && lat.is_finite()
+                    && lon.is_finite()
+                    && lat.abs() <= 90.0
+                    && lon.abs() <= 180.0
+                {
+                    let now = otak_cot::CotTime::now().unwrap_or(otak_cot::CotTime::UNIX_EPOCH);
+                    let ev = tactical::self_sa_event(&tactical::SelfPosition {
+                        uid: "otak-map-gui",
+                        callsign: self.self_callsign.trim(),
+                        team: self.self_team.trim(),
+                        role: "Team Member",
+                        lat,
+                        lon,
+                        hae: 0.0,
+                        now,
+                        stale_secs: 300,
+                    });
+                    self.live.apply(&ev);
+                    self.map.center_vertex(Vertex { lat, lon });
+                    return Task::perform(live::send_event(ev), Message::ChatSent);
+                }
+                return Task::none();
+            }
         }
         let visible: HashSet<_> = self.map.tiles().map(|(key, _)| key).collect();
         self.tiles.retain(|key, _| visible.contains(key));
@@ -883,7 +960,39 @@ impl App {
             .into()
     }
 
+    fn self_sa_panel(&self) -> Element<'_, Message> {
+        container(
+            column![
+                row![
+                    text("Self-SA Broadcast").size(18),
+                    horizontal_space(),
+                    button("×")
+                        .on_press(Message::ToggleSelfSa)
+                        .style(button::text)
+                ]
+                .align_y(Alignment::Center),
+                text_input("Callsign", &self.self_callsign).on_input(Message::SelfCallsign),
+                text_input("Team / Group", &self.self_team).on_input(Message::SelfTeam),
+                row![
+                    text_input("Lat", &self.self_lat).on_input(Message::SelfLat),
+                    text_input("Lon", &self.self_lon).on_input(Message::SelfLon),
+                ]
+                .spacing(6),
+                button("Broadcast Self-SA").on_press(Message::BroadcastSelfSa),
+            ]
+            .spacing(8),
+        )
+        .width(340)
+        .padding(12)
+        .style(container::rounded_box)
+        .into()
+    }
+
+    #[expect(clippy::too_many_lines, reason = "side panel dispatch and chat view")]
     fn panel(&self) -> Element<'_, Message> {
+        if self.overlay == Overlay::SelfSa {
+            return self.self_sa_panel();
+        }
         if self.overlay == Overlay::Overlays {
             return self.overlays_panel();
         }
@@ -934,14 +1043,32 @@ impl App {
         if let Some(unit) = unit {
             panel = panel
                 .push(text(&unit.uid).size(12))
-                .push(text(format!("{:.5}, {:.5}", unit.lat, unit.lon)).size(13))
-                .push(
-                    text(format!(
-                        "stale in {} min",
-                        (unit.stale - jiff::Timestamp::now().as_millisecond()).max(0) / 60_000
-                    ))
-                    .size(12),
+                .push(text(format!("{:.5}, {:.5}", unit.lat, unit.lon)).size(13));
+            let mut telemetry = Vec::new();
+            if let Some(course) = unit.course_deg {
+                telemetry.push(format!("HDG {course:.0}°"));
+            }
+            if let Some(speed) = unit.speed_mps {
+                telemetry.push(format!("{speed:.1} m/s"));
+            }
+            if let Some(batt) = unit.battery_pct {
+                telemetry.push(format!("BAT {batt}%"));
+            }
+            if !telemetry.is_empty() {
+                panel = panel.push(
+                    text(telemetry.join(" · "))
+                        .size(12)
+                        .color(color!(0x9e_cb_ff)),
                 );
+            }
+            panel = panel.push(
+                text(format!(
+                    "stale in {} min · {} trail pts",
+                    (unit.stale - jiff::Timestamp::now().as_millisecond()).max(0) / 60_000,
+                    unit.trail.len()
+                ))
+                .size(12),
+            );
         }
         panel = panel.push(lines);
         if let Some(error) = &self.chat_error {
@@ -1023,6 +1150,16 @@ impl App {
             button("Overlays")
                 .style(button::secondary)
                 .on_press(Message::ToggleOverlays),
+            button("Trails")
+                .style(if self.show_trails {
+                    button::primary
+                } else {
+                    button::secondary
+                })
+                .on_press(Message::ToggleTrails),
+            button("Self-SA")
+                .style(button::secondary)
+                .on_press(Message::ToggleSelfSa),
             button("Ring 500m")
                 .style(button::secondary)
                 .on_press_maybe((!self.features.is_empty()).then_some(Message::DropRangeRing)),

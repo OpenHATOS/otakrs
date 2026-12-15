@@ -158,6 +158,13 @@ pub fn ingest_shared(
                 stale: unit.stale_ms,
                 group: unit.team.clone(),
                 role: unit.role.clone(),
+                course_deg: None,
+                speed_mps: None,
+                battery_pct: None,
+                trail: vec![otak_cot::Vertex {
+                    lat: unit.lat,
+                    lon: unit.lon,
+                }],
             },
         );
     }
