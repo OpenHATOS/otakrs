@@ -205,7 +205,7 @@ jobs:
           sha256sum otak-* otakrs.cdx.json > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Attest build provenance for all release artifacts
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "dist/*"
       - env:
