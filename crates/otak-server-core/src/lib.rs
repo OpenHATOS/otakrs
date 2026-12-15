@@ -6,6 +6,7 @@ pub mod enroll;
 pub mod marti;
 pub mod router;
 pub mod store;
+pub mod web_auth;
 
 pub use ca::ServerCa;
 pub use config::ServerConfig;
@@ -19,4 +20,7 @@ pub use router::{CotRouter, RouteReport, RouterConfig, SlowClientPolicy};
 pub use store::{
     CoreError, EVENTS_TABLE, Group, GroupDirection, IDS_TABLE, SCHEMA_VERSION, ServerStore,
     StoredEvent, User,
+};
+pub use web_auth::{
+    TokenClaims, TokenResponse, WebAuthConfig, sign_jwt, verify_jwt, web_auth_router,
 };
