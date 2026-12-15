@@ -1,7 +1,7 @@
 //! `GeoChat` messages carried in `CoT` events.
 
 use otak_cot::Event;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// One chat line shown in the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +11,7 @@ pub struct ChatEntry {
     pub room: String,
     pub peer: Option<String>,
     pub text: String,
+    pub time_label: String,
     pub mine: bool,
 }
 
@@ -28,7 +29,18 @@ impl ChatLog {
     const MAX_TEXT: usize = 1024;
 
     /// Append an inbound `GeoChat` event. Returns true when it was new.
+    #[allow(dead_code)]
     pub fn receive(&mut self, event: &Event, self_uid: &str) -> bool {
+        self.receive_in_rooms(event, self_uid, &BTreeSet::new())
+    }
+
+    /// Append an inbound `GeoChat` event for `All`, direct `self_uid`, or any `joined_rooms`.
+    pub fn receive_in_rooms(
+        &mut self,
+        event: &Event,
+        self_uid: &str,
+        joined_rooms: &BTreeSet<String>,
+    ) -> bool {
         if event.cot_type != "b-t-f" || !self.seen.insert(event.uid.clone()) {
             return false;
         }
@@ -62,23 +74,31 @@ impl ChatLog {
             .detail
             .get("remarks")
             .map_or_else(String::new, |remarks| plain_text(&remarks.inner_xml));
-        if text.is_empty() || chatroom != "All" && chatroom != self_uid {
+        let is_group_room = joined_rooms.contains(chatroom);
+        if text.is_empty() || (chatroom != "All" && chatroom != self_uid && !is_group_room) {
             return false;
         }
         let mine = from == "OTAK-MAP";
+        let peer_key = if chatroom == "All" {
+            None
+        } else if is_group_room {
+            Some(chatroom.to_owned())
+        } else {
+            Some(sender_uid.unwrap_or(&from).to_owned())
+        };
         if !mine {
             self.unread += 1;
-            if chatroom != "All" {
-                let peer = sender_uid.unwrap_or(&from);
-                *self.unread_rooms.entry(peer.to_owned()).or_default() += 1;
+            if let Some(key) = &peer_key {
+                *self.unread_rooms.entry(key.clone()).or_default() += 1;
             }
         }
         self.entries.push(ChatEntry {
             uid: event.uid.clone(),
             from,
             room: chatroom.to_owned(),
-            peer: (chatroom != "All").then(|| sender_uid.unwrap_or("unknown").to_owned()),
+            peer: peer_key,
             text: text.chars().take(Self::MAX_TEXT).collect(),
+            time_label: format_utc_hms(event.time.unix_ms()),
             mine,
         });
         if self.entries.len() > Self::MAX_ENTRIES {
@@ -96,6 +116,7 @@ impl ChatLog {
             room: room.to_owned(),
             peer: (room != "All").then(|| room.to_owned()),
             text: text.chars().take(Self::MAX_TEXT).collect(),
+            time_label: format_utc_hms(event.time.unix_ms()),
             mine: true,
         });
         if self.entries.len() > Self::MAX_ENTRIES {
@@ -136,6 +157,16 @@ impl ChatLog {
             .rev()
             .collect()
     }
+}
+
+/// Format a Unix millisecond timestamp as `HH:MM:SS` UTC.
+#[must_use]
+pub fn format_utc_hms(unix_ms: i64) -> String {
+    let total_secs = unix_ms.div_euclid(1_000).rem_euclid(86_400);
+    let hours = total_secs / 3_600;
+    let mins = (total_secs % 3_600) / 60;
+    let secs = total_secs % 60;
+    format!("{hours:02}:{mins:02}:{secs:02}")
 }
 
 fn attr<'a>(element: &'a otak_cot::Element, name: &str) -> Option<&'a str> {
@@ -263,5 +294,22 @@ mod tests {
         assert_eq!(log.unread_for("UNIT-A"), 1);
         assert_eq!(log.unread_for("UNIT-B"), 0);
         assert_eq!(log.unread, 2);
+    }
+
+    #[test]
+    fn receives_joined_group_rooms_and_formats_timestamps() {
+        let mut log = ChatLog::default();
+        let rooms = BTreeSet::from(["Cyan".to_owned(), "Yellow".to_owned()]);
+        assert!(log.receive_in_rooms(
+            &inbound("g1", "Cyan", "UNIT-A", "team check"),
+            "otak-map-gui",
+            &rooms
+        ));
+        assert_eq!(log.unread_for("Cyan"), 1);
+        let cyan = log.recent_for(Some("Cyan"), 8);
+        assert_eq!(cyan.len(), 1);
+        assert_eq!(cyan[0].text, "team check");
+        assert_eq!(cyan[0].time_label, "00:00:01");
+        assert_eq!(format_utc_hms(3_661_000), "01:01:01");
     }
 }
