@@ -110,6 +110,65 @@ impl OtakWasmClient {
         stream_encode(&event, ProtocolVersion::V1).map_err(|err| err.to_string())
     }
 
+    /// Build a `CoT` point marker and encode it as a binary TAK v1 frame.
+    ///
+    /// # Errors
+    /// Returns an error string if the coordinates are invalid or v1 encoding fails.
+    pub fn encode_pin_to_v1(
+        &self,
+        uid: &str,
+        callsign: &str,
+        cot_type: &str,
+        lat: f64,
+        lon: f64,
+        now_ms: f64,
+    ) -> Result<Vec<u8>, String> {
+        let _ = &self.state;
+        #[allow(clippy::cast_possible_truncation)]
+        let now = CotTime::from_unix_ms(now_ms as i64).unwrap_or(CotTime::UNIX_EPOCH);
+        let stale = CotTime::from_unix_ms(now.unix_ms() + 3_600_000).unwrap_or(now);
+        let mut event = Event::builder(uid, cot_type)
+            .how("h-g-i-g-o")
+            .time(now)
+            .point(otak_cot::Point {
+                lat,
+                lon,
+                hae: 0.0,
+                ce: 10.0,
+                le: 10.0,
+            })
+            .build()
+            .map_err(|err| err.to_string())?;
+        event.stale = stale;
+        event.detail = otak_cot::Detail {
+            elements: vec![otak_cot::Element {
+                name: "contact".into(),
+                attrs: vec![("callsign".into(), callsign.into())],
+                inner_xml: String::new(),
+            }],
+        };
+        stream_encode(&event, ProtocolVersion::V1).map_err(|err| err.to_string())
+    }
+
+    /// Build a `GeoChat` (`b-t-f`) event and encode it as a binary TAK v1 frame.
+    ///
+    /// # Errors
+    /// Returns an error string if v1 encoding fails.
+    pub fn encode_geochat_to_v1(
+        &self,
+        room: &str,
+        sender_callsign: &str,
+        sender_uid: &str,
+        text: &str,
+        now_ms: f64,
+    ) -> Result<Vec<u8>, String> {
+        let _ = &self.state;
+        #[allow(clippy::cast_possible_truncation)]
+        let now = CotTime::from_unix_ms(now_ms as i64).unwrap_or(CotTime::UNIX_EPOCH);
+        let event = otak_cot::geochat::message(room, sender_callsign, sender_uid, text, now);
+        stream_encode(&event, ProtocolVersion::V1).map_err(|err| err.to_string())
+    }
+
     /// Serialize currently active SA units as JSON.
     #[must_use]
     pub fn units_json(&self) -> String {

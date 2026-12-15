@@ -27,3 +27,45 @@ fn wasm_client_login_connect_and_v1_round_trip() {
     assert_eq!(client.prune_stale(1_700_000_100_000.0), 1);
     assert_eq!(client.units_json(), "{}");
 }
+
+#[test]
+fn encodes_pin_and_geochat_frames_and_ships_webtak_frontend_assets() {
+    let mut client = OtakWasmClient::new("WEB-2", "WEB-BRAVO");
+
+    let pin_frame = client
+        .encode_pin_to_v1("PIN-1", "CP-1", "a-u-G", 38.89, -77.03, 1_700_000_000_000.0)
+        .expect("encode pin");
+    assert_eq!(pin_frame[0], 0xBF);
+    let pin_decoded = client
+        .on_frame(&pin_frame, 1_700_000_000_000.0)
+        .expect("decode pin");
+    assert!(pin_decoded.contains("PIN-1"));
+
+    let chat_frame = client
+        .encode_geochat_to_v1(
+            "All",
+            "WEB-BRAVO",
+            "WEB-2",
+            "webtak check",
+            1_700_000_000_000.0,
+        )
+        .expect("encode geochat");
+    assert_eq!(chat_frame[0], 0xBF);
+    let chat_decoded = client
+        .on_frame(&chat_frame, 1_700_000_000_000.0)
+        .expect("decode geochat");
+    assert!(chat_decoded.contains("b-t-f"));
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+    let html = std::fs::read_to_string(root.join("index.html")).expect("index.html");
+    let css = std::fs::read_to_string(root.join("styles.css")).expect("styles.css");
+    let js = std::fs::read_to_string(root.join("app.js")).expect("app.js");
+
+    assert!(html.contains("mapCanvas"));
+    assert!(css.contains("#mapCanvas"));
+    assert!(js.contains("OtakWasmClient"));
+    assert!(js.contains("/oauth/token"));
+    assert!(js.contains("/takproto/1"));
+    assert!(js.contains("/otak/api/v1/capabilities"));
+    assert!(js.contains("/otak/api/v1/session"));
+}
