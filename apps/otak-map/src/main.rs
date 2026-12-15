@@ -118,6 +118,7 @@ enum Message {
     SelfLat(String),
     SelfLon(String),
     BroadcastSelfSa,
+    ContactFilter(String),
 }
 
 #[expect(
@@ -162,6 +163,7 @@ struct App {
     self_team: String,
     self_lat: String,
     self_lon: String,
+    contact_filter: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +252,7 @@ impl App {
             self_team: "Cyan".to_owned(),
             self_lat: "38.8977".to_owned(),
             self_lon: "-77.0365".to_owned(),
+            contact_filter: String::new(),
         };
         let start = Task::batch([app.sync(), app.load_tiles()]);
         (app, start)
@@ -326,6 +329,7 @@ impl App {
                 self.live.prune(jiff::Timestamp::now().as_millisecond());
                 if let Some(uid) = &self.conversation
                     && !self.live.units.contains_key(uid)
+                    && !self.connections.known_channels.iter().any(|c| c == uid)
                 {
                     self.conversation = None;
                 }
@@ -340,7 +344,11 @@ impl App {
                 });
                 if self.connections.accepts_group(group) {
                     self.live.apply(&event);
-                    if self.chat.receive(&event, "otak-map-gui") {
+                    if self.chat.receive_in_rooms(
+                        &event,
+                        "otak-map-gui",
+                        &self.connections.known_channels,
+                    ) {
                         self.chat_error = None;
                     }
                 }
@@ -721,6 +729,10 @@ impl App {
                 }
                 return Task::none();
             }
+            Message::ContactFilter(val) => {
+                self.contact_filter = val;
+                return Task::none();
+            }
         }
         let visible: HashSet<_> = self.map.tiles().map(|(key, _)| key).collect();
         self.tiles.retain(|key, _| visible.contains(key));
@@ -738,7 +750,14 @@ impl App {
         if text.is_empty() {
             return Task::none();
         }
-        let target = chat_target(self.conversation.as_deref(), &self.live);
+        let target = self
+            .conversation
+            .as_deref()
+            .filter(|room| self.connections.known_channels.iter().any(|c| c == room))
+            .map_or_else(
+                || chat_target(self.conversation.as_deref(), &self.live),
+                str::to_owned,
+            );
         let now = otak_cot::CotTime::now().unwrap_or(otak_cot::CotTime::UNIX_EPOCH);
         let event = otak_cot::geochat::message(&target, "OTAK-MAP", "otak-map-gui", &text, now);
         self.chat.push_mine(&event, &target, &text);
@@ -750,9 +769,25 @@ impl App {
     }
 
     fn contacts_panel(&self) -> Element<'_, Message> {
+        let query = self.contact_filter.trim().to_ascii_lowercase();
         let mut groups: std::collections::BTreeMap<&str, Vec<&live::LiveUnit>> =
             std::collections::BTreeMap::new();
         for unit in self.live.units.values() {
+            if !query.is_empty() {
+                let matches = unit.callsign.to_ascii_lowercase().contains(&query)
+                    || unit.uid.to_ascii_lowercase().contains(&query)
+                    || unit
+                        .group
+                        .as_deref()
+                        .is_some_and(|g| g.to_ascii_lowercase().contains(&query))
+                    || unit
+                        .role
+                        .as_deref()
+                        .is_some_and(|r| r.to_ascii_lowercase().contains(&query));
+                if !matches {
+                    continue;
+                }
+            }
             groups
                 .entry(unit.group.as_deref().unwrap_or("No group"))
                 .or_default()
@@ -778,16 +813,38 @@ impl App {
                 );
             }
         }
+        let mut rooms = row![
+            button("All")
+                .style(button::secondary)
+                .on_press(Message::SelectLive(None)),
+        ]
+        .spacing(4);
+        for ch in &self.connections.known_channels {
+            let unread = self.chat.unread_for(ch);
+            let label = if unread > 0 {
+                format!("{ch} ({unread})")
+            } else {
+                ch.clone()
+            };
+            rooms = rooms.push(
+                button(text(label).size(12))
+                    .style(button::secondary)
+                    .on_press(Message::SelectLive(Some(ch.clone()))),
+            );
+        }
         container(
             column![
                 row![
-                    text("Contacts").size(18),
+                    text("Contacts & Rooms").size(18),
                     horizontal_space(),
                     button("×")
                         .on_press(Message::ToggleContacts)
                         .style(button::text)
                 ]
                 .align_y(Alignment::Center),
+                rooms,
+                text_input("Filter callsign / team…", &self.contact_filter)
+                    .on_input(Message::ContactFilter),
                 iced::widget::scrollable(list),
             ]
             .spacing(6),
@@ -1013,7 +1070,9 @@ impl App {
             .as_ref()
             .and_then(|uid| self.live.units.get(uid));
         let mut lines = column![].spacing(4);
-        let room = unit.map(|unit| unit.uid.as_str());
+        let room = unit
+            .map(|unit| unit.uid.as_str())
+            .or(self.conversation.as_deref());
         for entry in self.chat.recent_for(room, 8) {
             let prefix = if entry.mine {
                 "me"
@@ -1022,13 +1081,17 @@ impl App {
             };
             lines = lines.push(
                 text(format!(
-                    "{prefix}: {}",
+                    "[{}] {prefix}: {}",
+                    entry.time_label,
                     entry.text.chars().take(80).collect::<String>()
                 ))
                 .size(13),
             );
         }
-        let title = unit.map_or("All chat", |unit| unit.callsign.as_str());
+        let title = unit.map_or_else(
+            || self.conversation.as_deref().unwrap_or("All chat"),
+            |unit| unit.callsign.as_str(),
+        );
         let mut panel = column![
             row![
                 text(title).size(18),
