@@ -14,6 +14,10 @@ enum DistFormat {
     ServerDeb,
     ServerRpm,
     ServerOci,
+    TuiDeb,
+    TuiRpm,
+    TuiAppImage,
+    TuiOci,
 }
 
 impl DistFormat {
@@ -27,8 +31,12 @@ impl DistFormat {
             "server-deb" => Ok(Self::ServerDeb),
             "server-rpm" => Ok(Self::ServerRpm),
             "server-oci" => Ok(Self::ServerOci),
+            "tui-deb" => Ok(Self::TuiDeb),
+            "tui-rpm" => Ok(Self::TuiRpm),
+            "tui-appimage" => Ok(Self::TuiAppImage),
+            "tui-oci" => Ok(Self::TuiOci),
             other => Err(format!(
-                "unknown dist format `{other}` (expected tarball, deb, rpm, appimage, oci, server-deb, server-rpm, or server-oci)"
+                "unknown dist format `{other}` (expected tarball, deb, rpm, appimage, oci, server-*, or tui-*)"
             )),
         }
     }
@@ -132,6 +140,68 @@ fn plan(format: DistFormat) -> Vec<Step> {
         DistFormat::ServerDeb | DistFormat::ServerRpm | DistFormat::ServerOci => {
             plan_server(format)
         }
+        DistFormat::TuiDeb | DistFormat::TuiRpm | DistFormat::TuiAppImage | DistFormat::TuiOci => {
+            plan_tui(format)
+        }
+    }
+}
+
+fn plan_tui(format: DistFormat) -> Vec<Step> {
+    match format {
+        DistFormat::TuiDeb => vec![Step::new(
+            "cargo",
+            &[
+                "deb",
+                "--locked",
+                "-p",
+                "otak-tui",
+                "--output",
+                "target/dist",
+            ],
+        )],
+        DistFormat::TuiRpm => vec![
+            Step::new(
+                "cargo",
+                &["build", "--locked", "--release", "-p", "otak-tui"],
+            ),
+            Step::new(
+                "cargo",
+                &["generate-rpm", "-p", "apps/otak-tui", "-o", "target/dist"],
+            ),
+        ],
+        DistFormat::TuiAppImage => vec![
+            Step::new(
+                "cargo",
+                &["build", "--locked", "--release", "-p", "otak-tui"],
+            ),
+            Step::new(
+                "linuxdeploy",
+                &[
+                    "--appdir",
+                    "target/dist/otak-tui.AppDir",
+                    "--executable",
+                    "target/release/otak-tui",
+                    "--desktop-file",
+                    "packaging/linux/otak-tui.desktop",
+                    "--icon-file",
+                    "packaging/linux/otak.svg",
+                    "--output",
+                    "appimage",
+                ],
+            ),
+        ],
+        DistFormat::TuiOci => vec![Step::new(
+            "docker",
+            &[
+                "build",
+                "-f",
+                "packaging/oci/Dockerfile.otak-tui",
+                "-t",
+                "ghcr.io/openhatos/otak-tui:local",
+                ".",
+            ],
+        )],
+        _ => unreachable!("non-tui format passed to plan_tui"),
     }
 }
 
@@ -271,6 +341,10 @@ mod tests {
             "server-deb",
             "server-rpm",
             "server-oci",
+            "tui-deb",
+            "tui-rpm",
+            "tui-appimage",
+            "tui-oci",
         ] {
             let args = vec!["dist".into(), format.into(), "--dry-run".into()];
             run_args(&args).unwrap();
@@ -282,9 +356,11 @@ mod tests {
         let root = workspace_root();
         for rel in [
             "packaging/linux/otak.desktop",
+            "packaging/linux/otak-tui.desktop",
             "packaging/linux/otak.svg",
             "packaging/oci/Dockerfile.otak",
             "packaging/oci/Dockerfile.otak-server",
+            "packaging/oci/Dockerfile.otak-tui",
             "packaging/compose/compose.yaml",
             "packaging/compose/server.toml",
             "packaging/systemd/otak-server.service",

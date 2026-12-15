@@ -145,3 +145,70 @@ fn renders_all_five_tabs_and_handles_navigation() {
     app.handle_key(key(KeyCode::Char('q')));
     assert!(app.should_quit);
 }
+
+#[tokio::test]
+async fn live_contacts_streamed_from_server_router() {
+    use otak_net::{ConnectionConfig, connect};
+    use otak_server_core::{CotRouter, RouterConfig};
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+    use tokio::time::timeout;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let router = CotRouter::new(RouterConfig::default());
+    let server = tokio::spawn(async move {
+        let _ = router
+            .serve_insecure_tcp(listener, vec!["__ANON__".into()])
+            .await;
+    });
+
+    let cfg = ConnectionConfig {
+        address: addr.to_string(),
+        tls: None,
+    };
+    let mut publisher = connect(&cfg).await.expect("pub");
+    let mut tui_conn = connect(&cfg).await.expect("tui_conn");
+    let _ = publisher
+        .handshake(Duration::from_secs(2))
+        .await
+        .expect("hs1");
+    let _ = tui_conn
+        .handshake(Duration::from_secs(2))
+        .await
+        .expect("hs2");
+
+    publisher
+        .send(&make_event(
+            "LIVE-UNIT-9",
+            "a-f-G-U-C",
+            vec![Element {
+                name: "contact".into(),
+                attrs: vec![("callsign".into(), "CHARLIE-9".into())],
+                inner_xml: String::new(),
+            }],
+        ))
+        .await
+        .expect("send");
+
+    let payload = timeout(Duration::from_secs(3), tui_conn.next())
+        .await
+        .expect("timeout")
+        .expect("next");
+
+    let mut app = TuiApp::new("TUI-1", "OTAK-TUI", addr.to_string());
+    app.client
+        .on_connected(tui_conn.server_uid().map(ToOwned::to_owned));
+    app.ingest_event(
+        payload.event(),
+        CotTime::from_unix_ms(1_700_000_000_000).expect("t"),
+    );
+
+    let mut terminal = Terminal::new(TestBackend::new(90, 20)).expect("term");
+    terminal.draw(|f| render(&app, f)).expect("draw");
+    let text = buffer_text(&terminal);
+    assert!(text.contains("Contacts (1)"));
+    assert!(text.contains("CHARLIE-9"));
+
+    server.abort();
+}

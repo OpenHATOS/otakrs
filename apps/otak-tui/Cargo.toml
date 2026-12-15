@@ -12,6 +12,33 @@ repository.workspace = true
 name = "otak-tui"
 path = "src/main.rs"
 
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/otak-tui-{ target }-v{ version }.{ archive-format }"
+bin-dir = "{ name }-{ target }-v{ version }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.deb]
+name = "otak-tui"
+maintainer = "OpenHATOS Maintainers <maintainers@openhatos.org>"
+copyright = "2026, OpenHATOS Contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = "Terminal user interface (ratatui) client for TAK streams and mesh."
+section = "net"
+priority = "optional"
+assets = [
+    ["target/release/otak-tui", "usr/bin/otak-tui", "755"],
+    ["packaging/linux/otak-tui.desktop", "usr/share/applications/otak-tui.desktop", "644"],
+    ["LICENSE", "usr/share/doc/otak-tui/LICENSE", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "otak-tui"
+assets = [
+    { source = "target/release/otak-tui", dest = "/usr/bin/otak-tui", mode = "0755" },
+    { source = "packaging/linux/otak-tui.desktop", dest = "/usr/share/applications/otak-tui.desktop", mode = "0644" },
+    { source = "LICENSE", dest = "/usr/share/doc/otak-tui/LICENSE", mode = "0644" },
+]
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"
@@ -20,6 +47,9 @@ otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
 otak-net = { version = "0.1", path = "../../crates/otak-net" }
 ratatui = "0.30"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[dev-dependencies]
+otak-server-core = { version = "0.1", path = "../../crates/otak-server-core" }
 
 [lints]
 workspace = true
