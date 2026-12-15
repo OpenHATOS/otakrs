@@ -2728,6 +2728,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "otak-client"
+version = "0.1.0"
+dependencies = [
+ "otak-cot",
+ "serde",
+]
+
+[[package]]
 name = "otak-cot"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,16 @@
+[package]
+name = "otak-client"
+description = "Runtime-agnostic TAK client state engine for TUI, desktop GUI, and WebAssembly"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+otak-cot = { version = "0.1", path = "../otak-cot" }
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true
