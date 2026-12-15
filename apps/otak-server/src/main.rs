@@ -10,7 +10,7 @@ use axum::{
 };
 use otak_cot::{Feature, Pin};
 use otak_pins::{FEATURES, PAGE_SIZE, PATH, Record};
-use redb::{Database, ReadableTable, TableDefinition};
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use subtle::ConstantTimeEq;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;

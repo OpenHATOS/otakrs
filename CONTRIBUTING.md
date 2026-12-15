@@ -3,7 +3,7 @@
 Install Rust through rustup and use the toolchain in `rust-toolchain.toml`. Install the compatibility toolchain and the same development tools as CI.
 
 ```sh
-rustup toolchain install 1.88.0 --profile minimal
+rustup toolchain install 1.90.0 --profile minimal
 cargo install just --version 1.59.0 --locked
 cargo install cargo-nextest --version 0.9.152 --locked
 cargo install cargo-deny --version 0.20.2 --locked

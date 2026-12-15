@@ -44,7 +44,7 @@ workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
 otak-cot = { version = "0.1", path = "../../crates/otak-cot" }
 otak-pins = { version = "0.1", path = "../../crates/otak-pins" }
-redb = "2.6.3"
+redb = "5.0"
 subtle = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 

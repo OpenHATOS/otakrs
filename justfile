@@ -20,7 +20,7 @@ docs:
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
 
 msrv:
-    cargo +1.88.0 test --locked --workspace --all-features
+    cargo +1.90.0 test --locked --workspace --all-features
 
 wasm:
     cargo check --locked -p otak-cot -p otak-proto -p otak-client -p otak-wasm --target wasm32-unknown-unknown
