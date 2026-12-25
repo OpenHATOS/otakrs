@@ -6,6 +6,6 @@
   },
   "devDependencies": {
     "@asyncapi/parser": "3.6.6",
-    "@redocly/cli": "2.93.0"
+    "@redocly/cli": "2.99.0"
   }
 }
